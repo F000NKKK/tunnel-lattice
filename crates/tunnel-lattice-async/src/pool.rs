@@ -929,15 +929,13 @@ impl Acquirer {
         }
     }
 
-    /// Takes the waiter entry back, if any, and mints the guard for `idx`.
+    /// Transfers the claimed slot into its owner before any waiter cleanup.
     fn finish_wait(&mut self, idx: u32, entry: &mut Option<(u64, usize)>) -> SlotGuard {
-        if entry.is_some() {
-            let own = self.pool.inner.lock().registry.remove(entry);
-            if let Some(own) = own {
-                drop_guarded(own);
-            }
-        }
-        self.mint(idx)
+        // Establish RAII ownership immediately: even if later cleanup
+        // unwinds, the slot now has a guard that returns it to the pool.
+        let guard = self.mint(idx);
+        self.cancel_wait(entry);
+        guard
     }
 
     /// Removes the waiter entry of an abandoned async acquire, if any.
