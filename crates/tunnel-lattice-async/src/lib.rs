@@ -1309,7 +1309,11 @@ mod tests {
         entered.recv().unwrap();
         let waker = Waker::from(Arc::new(PanicOnDrop));
         assert!(poll_with(&mut stream, &waker).is_ready_and_none());
-        // The stored clone is now the last one.
+        let Inner::ThreadBridge { control, .. } = &stream.inner else {
+            unreachable!();
+        };
+        // Inject a late registration to exercise final-owner cleanup.
+        control.waker.register(&waker);
         drop(waker);
         drop(stream);
         release.send(()).unwrap();
@@ -1326,6 +1330,10 @@ mod tests {
         wait_released(&device);
         let waker = Waker::from(Arc::new(PanicOnDrop));
         assert!(poll_with(&mut stream, &waker).is_ready_and_none());
+        let Inner::ThreadBridge { control, .. } = &stream.inner else {
+            unreachable!();
+        };
+        control.waker.register(&waker);
         drop(waker);
         let unwound = catch_unwind(AssertUnwindSafe(move || {
             let _stream = stream;
@@ -1440,24 +1448,42 @@ mod tests {
         wait_released(&device);
     }
 
-    /// Test 5g (bridge): a panic from cloning the consumer's waker escapes
-    /// that poll, and the next poll works normally.
+    /// A clone panic on an empty bridge escapes only that poll; ready
+    /// packets and disconnection never need to clone the consumer's waker.
     #[test]
     fn bridge_survives_a_panicking_waker_clone() {
-        let device = Scripted::new(&[Step::Packet(b"a"), Step::Packet(b"b"), DISCONNECTED]);
-        let mut stream = from_device(Arc::clone(&device), 8).unwrap();
+        let pool = PacketPool::new(1, 8).unwrap();
+        let (tx, rx) = sync_channel(1);
+        let control = Arc::new(BridgeControl::new());
+        let mut stream = PacketStream {
+            inner: Inner::ThreadBridge {
+                rx,
+                control: Arc::clone(&control),
+                pool,
+            },
+            done: false,
+        };
         let switch = Arc::new(CloneSwitch::default());
         switch.panic_on_clone.store(true, Ordering::SeqCst);
         let waker = switch.waker();
         let polled = catch_unwind(AssertUnwindSafe(|| {
             let _ = poll_with(&mut stream, &waker);
         }));
-        assert!(polled.is_err(), "the clone panic escapes poll_next");
-        assert_eq!(
-            collect(stream),
-            [data(b"a"), data(b"b"), fail(Error::Disconnected)]
-        );
-        wait_released(&device);
+        assert!(polled.is_err(), "the clone panic escapes a pending poll");
+        tx.send(Err(Error::BufferTooSmall)).unwrap();
+        assert!(matches!(
+            poll_with(&mut stream, &waker),
+            Poll::Ready(Some(Err(Error::BufferTooSmall)))
+        ));
+        assert!(control.waker.take().is_none());
+
+        assert!(poll_with(&mut stream, Waker::noop()).is_pending());
+        tx.send(Err(Error::BufferTooSmall)).unwrap();
+        assert!(poll_with(&mut stream, &waker).is_ready());
+        assert!(control.waker.take().is_none());
+        drop(tx);
+        assert!(poll_with(&mut stream, &waker).is_ready_and_none());
+        assert!(control.waker.take().is_none());
     }
 
     /// Test 5g (native): after a waker-clone panic on an exhausted 1-slot
