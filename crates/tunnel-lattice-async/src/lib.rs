@@ -381,11 +381,7 @@ where
         worker(exit);
     });
     PacketStream {
-        inner: Inner::ThreadBridge {
-            rx,
-            control,
-            pool,
-        },
+        inner: Inner::ThreadBridge { rx, control, pool },
     }
 }
 
@@ -497,10 +493,7 @@ impl Drop for PacketStream {
         // right after this drops the boxed stream (and whatever acquire or
         // `AsyncPacketIo::recv` future it was polling, with its slot), which
         // is itself the cancellation — see `from_async_device`'s docs.
-        if let Inner::ThreadBridge {
-            control, pool, ..
-        } = &self.inner
-        {
+        if let Inner::ThreadBridge { control, pool, .. } = &self.inner {
             // Best-effort only — see `from_device`'s docs on why this
             // cannot join the worker thread. Wakes a worker waiting for a
             // slot; one waiting to queue an item wakes when `rx` drops.
