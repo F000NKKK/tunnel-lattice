@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Packet streams move to an ownership-free terminal state immediately after
+  a terminal item or disconnect; keeping the finished stream no longer
+  retains its receive pool or adapter state. Outstanding packet views still
+  own their slots independently.
+- Blocking adapters share one control allocation for stop and wake state,
+  register wakers only when empty, and clear obsolete registrations on ready
+  polls. Packet acquisition establishes slot ownership before waiter cleanup.
+
 - PacketPool uses the shared Async Lattice allocation-recycling waiter
   registry, retaining its packet-specific WAITING handshake and fast path.
 
