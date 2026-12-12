@@ -33,6 +33,7 @@ mod pool;
 
 pub use pool::{PacketBuf, PacketPool};
 
+#[cfg(test)]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -147,10 +148,37 @@ enum Inner {
     /// see [`from_device`]'s docs for its shutdown limitation.
     ThreadBridge {
         rx: Receiver<Result<PacketBuf>>,
-        waker: Arc<WakerSlot>,
-        stop: Arc<AtomicBool>,
+        control: Arc<BridgeControl>,
         pool: PacketPool,
     },
+}
+
+// The worker and consumer share exactly one control allocation. Neither
+// stop nor wake registration has a separate owner or reference counter.
+struct BridgeControl {
+    stop: AtomicBool,
+    waker: WakerSlot,
+}
+
+impl BridgeControl {
+    fn new() -> Self {
+        Self {
+            stop: AtomicBool::new(false),
+            waker: WakerSlot::new(),
+        }
+    }
+
+    fn clear(&self) {
+        if let Some(waker) = self.waker.take() {
+            drop_guarded(waker);
+        }
+    }
+}
+
+impl Drop for BridgeControl {
+    fn drop(&mut self) {
+        self.clear();
+    }
 }
 
 /// Whether `e` ends a stream. Every error except `BufferTooSmall` does.
@@ -343,16 +371,13 @@ where
     let acq = Acquirer::new(pool);
     let pool = acq.pool().clone();
     let (tx, rx) = sync_channel(pool.slots());
-    let waker = Arc::new(WakerSlot::new());
-    let stop = Arc::new(AtomicBool::new(false));
-    let worker_waker = Arc::clone(&waker);
-    let worker_stop = Arc::clone(&stop);
+    let control = Arc::new(BridgeControl::new());
+    let worker_control = Arc::clone(&control);
     thread::spawn(move || {
         let exit = WorkerExit {
             tx: Some(tx),
-            waker: Some(worker_waker),
+            control: worker_control,
             acq,
-            stop: worker_stop,
             device,
         };
         worker(exit);
@@ -360,28 +385,24 @@ where
     PacketStream {
         inner: Inner::ThreadBridge {
             rx,
-            waker,
-            stop,
+            control,
             pool,
         },
         done: false,
     }
 }
 
-/// The consumer's waker for the thread bridge: a poison-tolerant slot that
-/// never runs foreign code (a waker clone, wake, or drop) under its lock.
 /// Everything the bridge worker owns. Its `Drop` runs on every exit path,
 /// including a panic in the device's `recv`: it disconnects the channel,
 /// then wakes the consumer so it sees the end.
 ///
 /// The field order matters: `device` drops last, so once the device is
-/// released, the sender, the waker slot, and the worker's acquirer (with
+/// released, the sender, the shared control and the worker's acquirer (with
 /// its pool handle) are already gone.
 struct WorkerExit<D> {
     tx: Option<SyncSender<Result<PacketBuf>>>,
-    waker: Option<Arc<WakerSlot>>,
+    control: Arc<BridgeControl>,
     acq: Acquirer,
-    stop: Arc<AtomicBool>,
     device: Arc<D>,
 }
 
@@ -393,32 +414,24 @@ impl<D> Drop for WorkerExit<D> {
         if let Some(hooks) = self.acq.pool().hooks() {
             pool::run_hook(&hooks.after_tx_drop);
         }
-        // 2. Wake the consumer, and release this `Arc<WakerSlot>`, which
-        //    may be the last one and hold a foreign waker, under a guard.
-        let waker = self.waker.take();
+        // 2. Wake the consumer after disconnection. The shared slot already
+        // isolates foreign wake callbacks; its final owner clears on drop.
+        self.control.waker.wake();
         #[cfg(test)]
-        let pool = self.acq.pool();
-        let _ = catch_unwind(AssertUnwindSafe(move || {
-            if let Some(waker) = waker {
-                waker.wake();
-                #[cfg(test)]
-                if let Some(hooks) = pool.hooks() {
-                    pool::run_hook(&hooks.after_worker_wake);
-                }
-                drop(waker);
-            }
-        }));
-        // 3. `acq`, `stop`, and `device` drop after this, in that order.
+        if let Some(hooks) = self.acq.pool().hooks() {
+            pool::run_hook(&hooks.after_worker_wake);
+        }
+        // 3. Control, acquirer, and device drop after this, in that order.
     }
 }
 
 /// The bridge worker loop: waits for a free slot, receives into it, and
 /// queues the item, until stopped, disconnected, or after a terminal error.
 fn worker<D: PacketIo>(mut exit: WorkerExit<D>) {
-    let (Some(tx), Some(waker)) = (&exit.tx, &exit.waker) else {
+    let Some(tx) = &exit.tx else {
         return;
     };
-    while let Some(mut slot) = exit.acq.acquire_blocking(&exit.stop) {
+    while let Some(mut slot) = exit.acq.acquire_blocking(&exit.control.stop) {
         let result = exit.device.recv(slot.as_mut_slice());
         let item = map_recv(slot, result);
         let terminal = item.as_ref().is_err_and(is_terminal);
@@ -426,7 +439,7 @@ fn worker<D: PacketIo>(mut exit: WorkerExit<D>) {
             // The stream was dropped.
             break;
         }
-        waker.wake();
+        exit.control.waker.wake();
         if terminal {
             #[cfg(test)]
             if let Some(hooks) = exit.acq.pool().hooks() {
@@ -457,12 +470,24 @@ impl Stream for PacketStream {
                 }
                 return polled;
             }
-            Inner::ThreadBridge { rx, waker, .. } => {
-                waker.register(cx.waker());
-                match rx.try_recv() {
-                    Ok(item) => Poll::Ready(Some(item)),
+            Inner::ThreadBridge { rx, control, .. } => {
+                // Ready items transfer ownership directly. Register only
+                // on an empty queue, then recheck to avoid a lost wake.
+                let mut result = rx.try_recv();
+                if matches!(result, Err(TryRecvError::Empty)) {
+                    control.waker.register(cx.waker());
+                    result = rx.try_recv();
+                }
+                match result {
+                    Ok(item) => {
+                        control.clear();
+                        Poll::Ready(Some(item))
+                    }
                     Err(TryRecvError::Empty) => Poll::Pending,
-                    Err(TryRecvError::Disconnected) => Poll::Ready(None),
+                    Err(TryRecvError::Disconnected) => {
+                        control.clear();
+                        Poll::Ready(None)
+                    }
                 }
             }
         };
@@ -486,18 +511,14 @@ impl Drop for PacketStream {
         // `AsyncPacketIo::recv` future it was polling, with its slot), which
         // is itself the cancellation — see `from_async_device`'s docs.
         if let Inner::ThreadBridge {
-            waker, stop, pool, ..
+            control, pool, ..
         } = &self.inner
         {
             // Best-effort only — see `from_device`'s docs on why this
             // cannot join the worker thread. Wakes a worker waiting for a
             // slot; one waiting to queue an item wakes when `rx` drops.
-            pool.stop_worker(stop);
-            // A waker registered after the worker's final wake would
-            // otherwise be dropped unguarded with the last `Arc`.
-            if let Some(waker) = waker.take() {
-                drop_guarded(waker);
-            }
+            pool.stop_worker(&control.stop);
+            control.clear();
         }
     }
 }
