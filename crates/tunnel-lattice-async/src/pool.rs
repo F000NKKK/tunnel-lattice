@@ -64,6 +64,7 @@ use std::fmt;
 use std::future::Future;
 use std::mem;
 use std::ops::{Deref, DerefMut};
+#[cfg(test)]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::ptr::NonNull;
@@ -74,6 +75,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering, 
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
+use async_lattice::runtime::waiters::{WaiterRegistry, wake_drained};
+pub(crate) use async_lattice::runtime::waiters::drop_guarded;
 use tunnel_lattice_core::{Error, Result};
 
 /// Slot and slab alignment: one cache line.
@@ -195,44 +198,14 @@ unsafe impl Send for Slab {}
 // SAFETY: `&Slab` exposes no access to the bytes by itself; see `Send`.
 unsafe impl Sync for Slab {}
 
-/// Waiter state, guarded by `PoolInner::state`. Only the slow paths (a
-/// waiting acquirer, a release that sees `WAITING`) lock it.
-///
-/// Every change under the lock is a step that cannot stop half-way: a push
-/// within reserved capacity, a counter step, an entry replace or take, or a
-/// `mem::replace`/`mem::take`.
+/// Caller-owned predicate and shared async waiter registry, guarded by
+/// `PoolInner::state`. The async registration and buffer recycling live in
+/// Async Lattice; the packet-specific WAITING handshake and blocked-worker
+/// accounting remain in this pool.
 struct FreeState {
-    /// Registered async acquirers, keyed by `(epoch, index)`. `None` is a
-    /// tombstone left by an acquirer that took its own entry back.
-    waiters: Vec<Option<Waker>>,
-    /// The second waiter buffer, swapped in when `waiters` is drained.
-    /// While `draining` is set the draining release holds it instead, and
-    /// this is an empty `Vec` with no allocation.
-    spare: Vec<Option<Waker>>,
-    /// Number of `Some` entries in `waiters`.
-    live: usize,
-    /// Bumped whenever `waiters` is drained or compacted, which
-    /// invalidates every outstanding `(epoch, index)` key.
-    epoch: u64,
+    registry: WaiterRegistry,
     /// Threads parked in `acquire_blocking`.
     blocked: u32,
-    /// A release is waking a drained buffer outside the lock.
-    draining: bool,
-    /// Another release saw live waiters while `draining` was set; the
-    /// draining release drains again before it returns.
-    redrain: bool,
-}
-
-impl FreeState {
-    /// Swaps the live waiters out for the spare buffer.
-    fn begin_drain(&mut self) -> Vec<Option<Waker>> {
-        let spare = mem::take(&mut self.spare);
-        let drained = mem::replace(&mut self.waiters, spare);
-        self.epoch = self.epoch.wrapping_add(1);
-        self.live = 0;
-        self.draining = true;
-        drained
-    }
 }
 
 /// Shared pool state. Freed (slab included) when its reference count
@@ -328,26 +301,13 @@ impl PoolInner {
     #[inline(never)]
     fn wake_waiters(&self) {
         let mut st = self.lock();
-        let drained = if st.live > 0 {
-            if st.draining {
-                st.redrain = true;
-                None
-            } else {
-                #[cfg(test)]
-                if let Some(hooks) = &self.hooks {
-                    hooks.drain_count.fetch_add(1, Ordering::SeqCst);
-                }
-                Some(st.begin_drain())
-            }
-        } else {
-            if !st.waiters.is_empty() {
-                // Only tombstones: compact them in place so the next release
-                // does not take the slow path for nothing.
-                st.waiters.clear();
-                st.epoch = st.epoch.wrapping_add(1);
-            }
-            None
-        };
+        let drained = st.registry.start_drain();
+        #[cfg(test)]
+        if drained.is_some()
+            && let Some(hooks) = &self.hooks
+        {
+            hooks.drain_count.fetch_add(1, Ordering::SeqCst);
+        }
         let need_notify = st.blocked > 0;
         if need_notify {
             // Re-arm, so every later release keeps notifying while a worker
@@ -379,28 +339,19 @@ impl PoolInner {
     /// instead would strand live waiters while slots are free (a lost
     /// wake-up), because no later release is guaranteed to come.
     fn finish_drain(&self, mut drained: Vec<Option<Waker>>) {
-        // Clears `draining` if a panic escapes `wake_all` (only possible
+        // Clears `draining` if a panic escapes `wake_drained` (only possible
         // when a caught panic payload's own `Drop` panics), so later async
         // waiters are still woken. Disarmed on the normal return.
         let reset = DrainReset(self);
         loop {
-            wake_all(&mut drained);
+            wake_drained(&mut drained);
             #[cfg(test)]
             self.hook_release_between_unlock_and_relock();
 
             let mut st = self.lock();
-            if st.redrain && st.live > 0 {
-                st.redrain = false;
-                drained = mem::replace(&mut st.waiters, drained);
-                st.epoch = st.epoch.wrapping_add(1);
-                st.live = 0;
+            if st.registry.finish_drain(&mut drained) {
                 continue;
             }
-            st.redrain = false;
-            st.draining = false;
-            // The current `spare` is the empty, unallocated `Vec` left by
-            // `begin_drain`; replacing it frees nothing.
-            st.spare = drained;
             drop(st);
             mem::forget(reset);
             return;
@@ -568,14 +519,6 @@ impl Drop for PoolRef {
     }
 }
 
-/// Wakes and drops every drained waker, each under `catch_unwind`. Leaves
-/// `drained` empty with its capacity intact.
-fn wake_all(drained: &mut Vec<Option<Waker>>) {
-    for waker in drained.drain(..).flatten() {
-        let _ = catch_unwind(AssertUnwindSafe(move || waker.wake()));
-    }
-}
-
 /// Unwind guard of [`PoolInner::finish_drain`]. Its `Drop` runs only if a
 /// panic escaped the drain (the normal path `mem::forget`s it): it clears
 /// `draining` and `redrain` so the next release drains again, and wakes any
@@ -586,72 +529,12 @@ struct DrainReset<'a>(&'a PoolInner);
 impl Drop for DrainReset<'_> {
     fn drop(&mut self) {
         let mut st = self.0.lock();
-        st.draining = false;
-        st.redrain = false;
-        // Taking `waiters` leaves an empty, unallocated `Vec`; nothing
-        // foreign runs under the lock.
-        let stranded = (st.live > 0).then(|| {
-            st.epoch = st.epoch.wrapping_add(1);
-            st.live = 0;
-            mem::take(&mut st.waiters)
-        });
+        let stranded = st.registry.abort_drain();
         drop(st);
         if let Some(mut stranded) = stranded {
-            wake_all(&mut stranded);
+            wake_drained(&mut stranded);
         }
     }
-}
-
-/// Drops a foreign waker outside the consumer's poll without letting a
-/// panic escape.
-pub(crate) fn drop_guarded(waker: Waker) {
-    let _ = catch_unwind(AssertUnwindSafe(move || drop(waker)));
-}
-
-/// Stores `waker` as the acquirer's single entry. Returns the waker to drop
-/// after unlocking (a displaced one, or `waker` itself if the stored one
-/// already wakes the same task).
-fn register(st: &mut FreeState, entry: &mut Option<(u64, usize)>, waker: Waker) -> Option<Waker> {
-    if let Some((epoch, idx)) = *entry
-        && epoch == st.epoch
-        && let Some(slot) = st.waiters.get_mut(idx)
-    {
-        return match slot {
-            Some(old) if old.will_wake(&waker) => Some(waker),
-            Some(old) => Some(mem::replace(old, waker)),
-            None => {
-                *slot = Some(waker);
-                st.live += 1;
-                None
-            }
-        };
-    }
-    let idx = match st.waiters.iter().position(Option::is_none) {
-        Some(idx) => {
-            st.waiters[idx] = Some(waker);
-            idx
-        }
-        None => {
-            st.waiters.push(Some(waker));
-            st.waiters.len() - 1
-        }
-    };
-    st.live += 1;
-    *entry = Some((st.epoch, idx));
-    None
-}
-
-/// Takes the acquirer's own entry back, if it is still current.
-fn take_entry(st: &mut FreeState, entry: &mut Option<(u64, usize)>) -> Option<Waker> {
-    let (epoch, idx) = entry.take()?;
-    if epoch != st.epoch {
-        return None;
-    }
-    let waker = st.waiters.get_mut(idx)?.take();
-    if waker.is_some() {
-        st.live -= 1;
-    }
-    waker
 }
 
 /// A fixed-capacity pool of equally sized receive slots carved from one
@@ -809,13 +692,8 @@ impl PacketPool {
             refs: AtomicUsize::new(1),
             handles: AtomicUsize::new(1),
             state: Mutex::new(FreeState {
-                waiters: Vec::new(),
-                spare: Vec::new(),
-                live: 0,
-                epoch: 0,
+                registry: WaiterRegistry::new(),
                 blocked: 0,
-                draining: false,
-                redrain: false,
             }),
             cv: Condvar::new(),
             #[cfg(test)]
@@ -1039,7 +917,7 @@ impl Acquirer {
         let waker = cx.waker().clone();
         let inner = &*self.pool.inner;
         let mut st = inner.lock();
-        let displaced = register(&mut st, entry, waker);
+        let displaced = st.registry.register(entry, waker);
         inner.arm_waiting();
         drop(st);
         drop(displaced);
@@ -1052,7 +930,7 @@ impl Acquirer {
     /// Takes the waiter entry back, if any, and mints the guard for `idx`.
     fn finish_wait(&mut self, idx: u32, entry: &mut Option<(u64, usize)>) -> SlotGuard {
         if entry.is_some() {
-            let own = take_entry(&mut self.pool.inner.lock(), entry);
+            let own = self.pool.inner.lock().registry.remove(entry);
             drop(own);
         }
         self.mint(idx)
@@ -1063,7 +941,7 @@ impl Acquirer {
         if entry.is_none() {
             return;
         }
-        let waker = take_entry(&mut self.pool.inner.lock(), entry);
+        let waker = self.pool.inner.lock().registry.remove(entry);
         if let Some(waker) = waker {
             drop_guarded(waker);
         }
@@ -1502,11 +1380,11 @@ impl PacketPool {
     }
 
     fn waiters_len(&self) -> usize {
-        self.inner.lock().waiters.len()
+        self.inner.lock().registry.registered_slots()
     }
 
     fn live(&self) -> usize {
-        self.inner.lock().live
+        self.inner.lock().registry.live_count()
     }
 
     pub(crate) fn blocked(&self) -> u32 {
@@ -1514,7 +1392,7 @@ impl PacketPool {
     }
 
     fn draining(&self) -> bool {
-        self.inner.lock().draining
+        self.inner.lock().registry.is_draining()
     }
 
     fn set_blocked(&self, blocked: u32) {
@@ -1523,13 +1401,7 @@ impl PacketPool {
 
     /// `(waiters ptr, waiters capacity, spare ptr, spare capacity)`.
     fn buffers(&self) -> (usize, usize, usize, usize) {
-        let st = self.inner.lock();
-        (
-            st.waiters.as_ptr().addr(),
-            st.waiters.capacity(),
-            st.spare.as_ptr().addr(),
-            st.spare.capacity(),
-        )
+        self.inner.lock().registry.buffer_storage()
     }
 
     fn is_poisoned(&self) -> bool {

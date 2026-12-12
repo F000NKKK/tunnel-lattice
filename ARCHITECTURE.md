@@ -638,7 +638,10 @@ copied every packet into a new `Vec` plus an unbounded-channel node.
   exhaustion is a wait, never an error, and needs no timer. Streams built
   with `*_with_pool` may share one pool and then share its slots, with no
   fairness between them.
-- **Waking.** A native stream that finds no free slot registers its waker
+- **Waking.** Async waiter registration, cancellation and two-buffer wake
+  draining use the shared `async-lattice` `WaiterRegistry`; the packet-specific
+  WAITING bit, reference count and worker condition variable remain local.
+  A native stream that finds no free slot registers its waker
   under the pool mutex, one entry per pending receive, then flags itself in
   the pool's reference count and checks the slots once more. A release
   takes the locked slow path, and wakes it, only when a waiter has flagged

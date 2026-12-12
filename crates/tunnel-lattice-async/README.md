@@ -157,3 +157,7 @@ in-memory mock devices, no privileges needed.
 
 Licensed under the
 [Mozilla Public License 2.0](https://github.com/F000NKKK/tunnel-lattice/blob/main/LICENSE).
+
+Async waiter registration and allocation-recycling wake passes use the
+shared `async-lattice` `WaiterRegistry`. Packet storage, slot ownership,
+reference credits and native worker synchronization remain local.

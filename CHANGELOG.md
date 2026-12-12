@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- PacketPool uses the shared Async Lattice allocation-recycling waiter
+  registry, retaining its packet-specific WAITING handshake and fast path.
+
 - Blocking packet streams use the shared `async-lattice` waker slot instead
   of a private implementation, preserving wake panic isolation and packet
   pool semantics.
