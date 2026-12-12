@@ -133,12 +133,11 @@ use pool::{Acquirer, SlotGuard, drop_guarded};
 /// end a stream.
 pub struct PacketStream {
     inner: Inner,
-    /// Set once the stream has ended; `poll_next` then returns `None`
-    /// without polling `inner` again.
-    done: bool,
 }
 
 enum Inner {
+    /// Terminal state owns no device, pool, queue or worker control.
+    Done,
     /// Backed by a boxed native async stream built directly from
     /// `AsyncPacketIo::recv` — dropping this drops the in-flight future,
     /// which is complete, immediate cancellation. No worker thread exists
@@ -284,7 +283,6 @@ where
     });
     PacketStream {
         inner: Inner::Native(Box::pin(stream)),
-        done: false,
     }
 }
 
@@ -388,7 +386,6 @@ where
             control,
             pool,
         },
-        done: false,
     }
 }
 
@@ -456,20 +453,9 @@ impl Stream for PacketStream {
     #[inline]
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
-        if this.done {
-            return Poll::Ready(None);
-        }
         let polled = match &mut this.inner {
-            Inner::Native(stream) => {
-                // The native stream itself switches to its final state
-                // after a terminal item and returns `None` on the next poll,
-                // so only `None` needs recording here.
-                let polled = stream.as_mut().poll_next(cx);
-                if let Poll::Ready(None) = polled {
-                    this.done = true;
-                }
-                return polled;
-            }
+            Inner::Done => return Poll::Ready(None),
+            Inner::Native(stream) => stream.as_mut().poll_next(cx),
             Inner::ThreadBridge { rx, control, .. } => {
                 // Ready items transfer ownership directly. Register only
                 // on an empty queue, then recheck to avoid a lost wake.
@@ -491,14 +477,15 @@ impl Stream for PacketStream {
                 }
             }
         };
-        // Bridge only: end right after a terminal item, even while the
-        // worker has not disconnected yet.
+        // Both adapters end immediately after a terminal item. Replace
+        // the entire state rather than keeping its resources behind a flag.
+        // A bridge worker either sent its final item or already disconnected.
         if let Poll::Ready(item) = &polled
             && item
                 .as_ref()
                 .is_none_or(|item| item.as_ref().is_err_and(is_terminal))
         {
-            this.done = true;
+            this.inner = Inner::Done;
         }
         polled
     }
@@ -1308,13 +1295,14 @@ mod tests {
         device.barrier.wait();
         entered.recv().unwrap();
         let waker = Waker::from(Arc::new(PanicOnDrop));
-        assert!(poll_with(&mut stream, &waker).is_ready_and_none());
         let Inner::ThreadBridge { control, .. } = &stream.inner else {
             unreachable!();
         };
-        // Inject a late registration to exercise final-owner cleanup.
+        // Inject a late registration before observing disconnection.
         control.waker.register(&waker);
         drop(waker);
+        assert!(poll_with(&mut stream, Waker::noop()).is_ready_and_none());
+        assert!(matches!(stream.inner, Inner::Done));
         drop(stream);
         release.send(()).unwrap();
         wait_released(&device);
@@ -1325,11 +1313,10 @@ mod tests {
     #[test]
     fn bridge_drop_during_unwind_contains_a_panicking_waker() {
         let device = PanicsAfterBarrier::new();
-        let mut stream = from_device(Arc::clone(&device), 8).unwrap();
+        let stream = from_device(Arc::clone(&device), 8).unwrap();
         device.barrier.wait();
         wait_released(&device);
         let waker = Waker::from(Arc::new(PanicOnDrop));
-        assert!(poll_with(&mut stream, &waker).is_ready_and_none());
         let Inner::ThreadBridge { control, .. } = &stream.inner else {
             unreachable!();
         };
@@ -1461,7 +1448,6 @@ mod tests {
                 control: Arc::clone(&control),
                 pool,
             },
-            done: false,
         };
         let switch = Arc::new(CloneSwitch::default());
         switch.panic_on_clone.store(true, Ordering::SeqCst);
