@@ -1343,6 +1343,35 @@ mod tests {
         assert!(hooks.inner_dropped.load(Ordering::SeqCst));
     }
 
+    #[test]
+    fn terminal_native_stream_releases_pool_without_dropping_stream() {
+        let hooks = Arc::new(TestHooks::default());
+        let pool = PacketPool::with_hooks(1, 8, Arc::clone(&hooks)).unwrap();
+        let device = Scripted::new(&[DISCONNECTED]);
+        let mut stream = from_async_device_with_pool(device, pool);
+        assert!(matches!(
+            poll_with(&mut stream, Waker::noop()),
+            Poll::Ready(Some(Err(Error::Disconnected)))
+        ));
+        assert!(hooks.inner_dropped.load(Ordering::SeqCst));
+        assert!(poll_with(&mut stream, Waker::noop()).is_ready_and_none());
+        assert!(poll_with(&mut stream, Waker::noop()).is_ready_and_none());
+    }
+
+    #[test]
+    fn terminal_bridge_releases_pool_without_dropping_stream() {
+        let hooks = Arc::new(TestHooks::default());
+        let pool = PacketPool::with_hooks(1, 8, Arc::clone(&hooks)).unwrap();
+        let device = Scripted::new(&[DISCONNECTED]);
+        let mut stream = from_device_with_pool(Arc::clone(&device), pool);
+        let item = futures::executor::block_on(stream.next()).unwrap();
+        assert!(matches!(item, Err(Error::Disconnected)));
+        wait_released(&device);
+        assert!(hooks.inner_dropped.load(Ordering::SeqCst));
+        assert!(poll_with(&mut stream, Waker::noop()).is_ready_and_none());
+        assert!(poll_with(&mut stream, Waker::noop()).is_ready_and_none());
+    }
+
     /// Each stream builds exactly one acquirer. It is exclusive when the
     /// stream got the only handle of its pool, on both paths, and shared
     /// when the caller kept a clone.
