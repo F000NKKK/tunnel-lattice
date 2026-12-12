@@ -2164,6 +2164,49 @@ mod tests {
         assert_eq!(pool.available(), 1);
     }
 
+    #[test]
+    fn replacing_a_panicking_waiter_does_not_lose_the_acquisition() {
+        let pool = PacketPool::new(1, 16).unwrap();
+        let held = take_buf(&pool, 1);
+        let mut wait = pool.acquire();
+        let bad = Waker::from(Arc::new(PanicOnDrop(AtomicUsize::new(0))));
+        assert!(poll(&mut wait, &bad).is_pending());
+        drop(bad);
+        assert!(poll(&mut wait, Waker::noop()).is_pending());
+        drop(held);
+        let Poll::Ready(slot) = poll(&mut wait, Waker::noop()) else {
+            panic!("slot was not returned");
+        };
+        drop(slot);
+        assert_eq!(pool.available(), 1);
+    }
+
+    #[test]
+    fn panicking_waiter_cleanup_after_slot_claim_returns_guard() {
+        let pool = PacketPool::new(1, 16).unwrap();
+        let mut acq = Acquirer::new(pool.clone());
+        let mut entry = None;
+        // Model a pending registration surviving until a subsequent scan
+        // claims a free slot, before a competing wake drain runs.
+        let waker = Waker::from(Arc::new(PanicOnDrop(AtomicUsize::new(0))));
+        assert!(
+            pool.inner
+                .lock()
+                .registry
+                .register(&mut entry, waker)
+                .is_none()
+        );
+        let Poll::Ready(slot) =
+            acq.poll_acquire(&mut entry, &mut Context::from_waker(Waker::noop()))
+        else {
+            panic!("free slot was not acquired");
+        };
+        assert!(entry.is_none());
+        assert_eq!(pool.available(), 0);
+        drop(slot);
+        assert_eq!(pool.available(), 1);
+    }
+
     // Test 17: E14 auto traits (the const assertions above are the pin).
 
     #[test]
