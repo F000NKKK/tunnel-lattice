@@ -37,10 +37,15 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::task::{Context, Poll, Waker};
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::Mutex;
+use std::task::{Context, Poll};
+#[cfg(test)]
+use std::task::Waker;
 use std::thread;
 
+use async_lattice::runtime::waker::WakerSlot;
 use futures::Stream;
 pub use tunnel_lattice_core::{Error, Result};
 use tunnel_lattice_platform::{AsyncPacketIo, PacketIo};
@@ -142,7 +147,7 @@ enum Inner {
     /// see [`from_device`]'s docs for its shutdown limitation.
     ThreadBridge {
         rx: Receiver<Result<PacketBuf>>,
-        waker: Arc<BridgeWaker>,
+        waker: Arc<WakerSlot>,
         stop: Arc<AtomicBool>,
         pool: PacketPool,
     },
@@ -338,7 +343,7 @@ where
     let acq = Acquirer::new(pool);
     let pool = acq.pool().clone();
     let (tx, rx) = sync_channel(pool.slots());
-    let waker = Arc::new(BridgeWaker::new());
+    let waker = Arc::new(WakerSlot::new());
     let stop = Arc::new(AtomicBool::new(false));
     let worker_waker = Arc::clone(&waker);
     let worker_stop = Arc::clone(&stop);
@@ -365,48 +370,6 @@ where
 
 /// The consumer's waker for the thread bridge: a poison-tolerant slot that
 /// never runs foreign code (a waker clone, wake, or drop) under its lock.
-struct BridgeWaker(Mutex<Option<Waker>>);
-
-impl BridgeWaker {
-    fn new() -> Self {
-        let this = Self(Mutex::new(None));
-        // Eager initialisation: where the std mutex boxes its pthread object
-        // lazily (macOS), pay for it here, not on the first packet.
-        drop(this.lock());
-        this
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Option<Waker>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Stores the consumer's current waker. Runs on the consumer's thread,
-    /// inside its `poll_next`.
-    fn register(&self, waker: &Waker) {
-        let waker = waker.clone();
-        let mut slot = self.lock();
-        let unused = match &mut *slot {
-            Some(stored) if stored.will_wake(&waker) => Some(waker),
-            other => other.replace(waker),
-        };
-        drop(slot);
-        drop(unused);
-    }
-
-    /// Takes the stored waker, if any.
-    fn take(&self) -> Option<Waker> {
-        self.lock().take()
-    }
-
-    /// Wakes the consumer from the worker thread; a panic in the consumer's
-    /// waker is caught and discarded.
-    fn wake(&self) {
-        if let Some(waker) = self.take() {
-            let _ = catch_unwind(AssertUnwindSafe(move || waker.wake()));
-        }
-    }
-}
-
 /// Everything the bridge worker owns. Its `Drop` runs on every exit path,
 /// including a panic in the device's `recv`: it disconnects the channel,
 /// then wakes the consumer so it sees the end.
@@ -416,7 +379,7 @@ impl BridgeWaker {
 /// its pool handle) are already gone.
 struct WorkerExit<D> {
     tx: Option<SyncSender<Result<PacketBuf>>>,
-    waker: Option<Arc<BridgeWaker>>,
+    waker: Option<Arc<WakerSlot>>,
     acq: Acquirer,
     stop: Arc<AtomicBool>,
     device: Arc<D>,
@@ -430,7 +393,7 @@ impl<D> Drop for WorkerExit<D> {
         if let Some(hooks) = self.acq.pool().hooks() {
             pool::run_hook(&hooks.after_tx_drop);
         }
-        // 2. Wake the consumer, and release this `Arc<BridgeWaker>`, which
+        // 2. Wake the consumer, and release this `Arc<WakerSlot>`, which
         //    may be the last one and hold a foreign waker, under a guard.
         let waker = self.waker.take();
         #[cfg(test)]

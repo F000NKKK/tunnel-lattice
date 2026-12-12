@@ -644,7 +644,9 @@ copied every packet into a new `Vec` plus an unbounded-channel node.
   takes the locked slow path, and wakes it, only when a waiter has flagged
   itself; otherwise releasing is lock-free. A thread-bridge worker instead
   parks on a condvar, which a release notifies only when a worker is
-  actually parked. No waker is cloned, woken, or dropped while a lock is
+  actually parked. The blocking bridge uses the shared `async-lattice`
+  `WakerSlot` for consumer registration and wake-up.
+  No waker is cloned, woken, or dropped while a lock is
   held, and every wake that runs outside the consumer's own `poll_next` (in
   a release, on the worker thread, or in a destructor) is wrapped in
   `catch_unwind`, so a panicking waker can neither abort the process during

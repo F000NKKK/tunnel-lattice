@@ -23,7 +23,8 @@
 is received straight into a slot of a fixed-size buffer pool and handed out
 as a small `PacketBuf` view, so the steady state allocates and copies
 nothing at this layer. This crate imposes no Tokio, async-std, or smol
-dependency.
+dependency. The blocking bridge uses the shared `async-lattice` waker slot;
+the packet pool and native I/O remain tunnel-specific.
 
 > Most applications get this stream through the
 > [`tunnel-lattice`](https://crates.io/crates/tunnel-lattice) facade's
