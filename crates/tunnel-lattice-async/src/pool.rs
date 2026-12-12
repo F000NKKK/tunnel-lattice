@@ -920,7 +920,9 @@ impl Acquirer {
         let displaced = st.registry.register(entry, waker);
         inner.arm_waiting();
         drop(st);
-        drop(displaced);
+        if let Some(displaced) = displaced {
+            drop_guarded(displaced);
+        }
         match self.scan() {
             Some(idx) => Poll::Ready(self.finish_wait(idx, entry)),
             None => Poll::Pending,
@@ -931,7 +933,9 @@ impl Acquirer {
     fn finish_wait(&mut self, idx: u32, entry: &mut Option<(u64, usize)>) -> SlotGuard {
         if entry.is_some() {
             let own = self.pool.inner.lock().registry.remove(entry);
-            drop(own);
+            if let Some(own) = own {
+                drop_guarded(own);
+            }
         }
         self.mint(idx)
     }
@@ -2131,11 +2135,10 @@ mod tests {
         }
     }
 
-    /// A caught wake panic whose payload panics again on drop escapes the
-    /// release (a documented residual), but the unwind guard in the drain
-    /// clears `draining`, so later waiters are still woken.
+    /// A caught wake panic with a panicking payload cannot escape the
+    /// shared wake boundary or strand later waiters.
     #[test]
-    fn pool_escaping_payload_panic_does_not_leave_the_pool_draining() {
+    fn pool_panicking_payload_does_not_leave_the_pool_draining() {
         let hooks = Arc::new(TestHooks::default());
         let pool = PacketPool::with_hooks(1, 16, Arc::clone(&hooks)).unwrap();
         let held = take_buf(&pool, 1);
@@ -2145,8 +2148,8 @@ mod tests {
         drop(bad_waker);
 
         let escaped = catch_unwind(AssertUnwindSafe(move || drop(held)));
-        assert!(escaped.is_err(), "the payload's own panic escapes");
-        assert!(!pool.draining(), "the unwind guard cleared `draining`");
+        assert!(escaped.is_ok(), "shared wake boundary contains the panic");
+        assert!(!pool.draining(), "the drain completed");
         assert_eq!(pool.available(), 1);
         drop(bad);
 
