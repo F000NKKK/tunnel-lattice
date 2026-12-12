@@ -82,9 +82,9 @@ libloading = "0.9.0"
 # device. `snapshot` reads the administrative state with `GetIfEntry2`
 # (`Win32_NetworkManagement_IpHelper`, keyed by a `NET_LUID_LH` from
 # `Win32_NetworkManagement_Ndis`); tun-rs 2.8.11 already enables both
-# features. Already locked at 0.61.2 via tun-rs 2.8.11; adds no package to
+# features. Already resolved via tun-rs; adds no package to
 # Cargo.lock.
-windows-sys = { version = "0.61.2", features = [
+windows-sys = { version = "0.101.0", features = [
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
