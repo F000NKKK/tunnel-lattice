@@ -75,8 +75,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering, 
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
-use async_lattice::runtime::waiters::{WaiterRegistry, wake_drained};
 pub(crate) use async_lattice::runtime::waiters::drop_guarded;
+use async_lattice::runtime::waiters::{WaiterRegistry, wake_drained};
 use tunnel_lattice_core::{Error, Result};
 
 /// Slot and slab alignment: one cache line.
