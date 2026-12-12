@@ -35,14 +35,14 @@ pub use pool::{PacketBuf, PacketPool};
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
-use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
-use std::task::{Context, Poll};
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 #[cfg(test)]
 use std::task::Waker;
+use std::task::{Context, Poll};
 use std::thread;
 
 use async_lattice::runtime::waker::WakerSlot;
