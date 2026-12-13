@@ -242,6 +242,7 @@ impl Staging {
         read_nowait: impl FnMut(&mut [u8]) -> StdResult<usize, E>,
         rules: &impl OffloadRules<E>,
     ) -> Option<Result<usize>> {
+        lens.first()?;
         let first = self.next_pending(bufs.first_mut()?)?;
         Some(self.complete_batch(first, bufs, lens, read_nowait, rules))
     }
@@ -1105,6 +1106,46 @@ mod tests {
             batch(&rx, &mut reads, &mut nowait, &mut none, &mut [0; 4]).unwrap(),
             0
         );
+    }
+
+    #[test]
+    fn pending_batch_with_no_capacity_does_not_consume_a_segment() {
+        let rx = OffloadRx::new();
+        let mut reads = Reads::new([Ok(udp4_frame(64, 3, 32))]);
+        let mut first = [0; 128];
+        let first_len = recv(&rx, &mut reads, &mut first).unwrap();
+        assert_segment(&first[..first_len], 0, 64);
+
+        let mut out = [0xA5; 128];
+        let mut used = [usize::MAX];
+        fn no_read(_: &mut [u8]) -> StdResult<usize, Code> {
+            panic!("no native read expected")
+        }
+        {
+            let mut staging = rx.lock();
+            assert!(
+                staging
+                    .pending_batch(&mut [&mut out], &mut [], no_read, &Rules)
+                    .is_none()
+            );
+            assert!(
+                staging
+                    .pending_batch(&mut [], &mut used, no_read, &Rules)
+                    .is_none()
+            );
+        }
+        assert_eq!(out, [0xA5; 128]);
+        assert_eq!(used, [usize::MAX]);
+
+        let mut nowait = Reads::new([]);
+        let mut bufs = Bufs::new(2, 128);
+        let mut lens = [0; 2];
+        assert_eq!(
+            batch(&rx, &mut reads, &mut nowait, &mut bufs, &mut lens).unwrap(),
+            2
+        );
+        assert_segment(&bufs.0[0][..lens[0]], 1, 64);
+        assert_segment(&bufs.0[1][..lens[1]], 2, 32);
     }
 
     /// Every segment of one super-frame in one call, with no further read
