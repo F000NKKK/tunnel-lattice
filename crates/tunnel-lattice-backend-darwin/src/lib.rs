@@ -1,4 +1,4 @@
-//! Experimental native macOS tunnel backend. No device API is available yet.
+//! Native macOS utun provider. TAP remains under development.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -11,21 +11,26 @@ mod bpf_frame;
 mod feth;
 
 #[cfg(any(test, target_os = "macos"))]
-#[allow(dead_code)] // The native backend has not yet been exposed.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod provider;
 
 #[cfg(any(test, target_os = "macos"))]
-#[allow(dead_code)] // The native backend has not yet been exposed.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod observe;
 
 #[cfg(any(test, target_os = "macos"))]
-#[allow(dead_code)] // The native backend has not yet been exposed.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod utun_frame;
 
 #[cfg(target_os = "macos")]
-#[allow(dead_code)] // The native backend has not yet been exposed.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod utun;
 
 #[cfg(any(target_os = "macos", all(test, target_os = "linux", feature = "async")))]
-#[allow(dead_code)] // Private platform backend; exercised without touching interfaces.
 mod utun_io;
+
+#[cfg(target_os = "macos")]
+pub use provider::{DarwinBackend, DarwinDevice};
+
+#[cfg(all(target_os = "macos", feature = "async"))]
+pub use async_lattice::native::Reactor;

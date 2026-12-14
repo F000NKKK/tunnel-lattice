@@ -1,7 +1,4 @@
-//! Private, incomplete TUN-only provider boundary.
-//!
-//! Native observation and mutation must be validated on macOS before the
-//! backend is exposed.
+//! Native TUN-only provider boundary. TAP is not yet exposed.
 
 use std::io;
 
@@ -22,13 +19,13 @@ use tunnel_lattice_platform::{
 use crate::utun::Utun;
 
 /// Validate without a native call. The initial implementation only accepts
-/// automatically named TUN devices and does not apply an MTU at open.
+/// automatically named TUN devices; the initial MTU is optional.
 fn check_config(config: &DeviceConfig) -> Result<()> {
     if config.kind != DeviceKind::Tun {
         return Err(Error::Unsupported);
     }
     precheck_open(HostOs::Macos, config)?;
-    if config.name.is_some() || config.mtu.is_some() {
+    if config.name.is_some() {
         return Err(Error::Unsupported);
     }
     // Both are optional capability requests and are ignored off Linux.
@@ -112,24 +109,47 @@ fn apply_tun(steps: &mut impl ApplySteps, id: DeviceId, patch: &DeviceConfigPatc
     )
 }
 
+/// Native Darwin utun provider. Opens no interface until requested.
 #[cfg(target_os = "macos")]
-struct DarwinBackend {
+#[derive(Clone)]
+pub struct DarwinBackend {
     #[cfg(feature = "async")]
     reactor: async_lattice::native::Reactor,
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 impl DarwinBackend {
+    /// Constructs a synchronous provider without opening an interface.
+    #[cfg(not(feature = "async"))]
+    pub const fn new() -> Self {
+        Self {}
+    }
+
+    /// Uses the application's existing native reactor without starting a worker.
+    #[cfg(feature = "async")]
+    pub fn with_reactor(reactor: async_lattice::native::Reactor) -> Self {
+        Self { reactor }
+    }
+
+    #[cfg(test)]
     fn test_backend() -> Self {
-        Self {
-            #[cfg(feature = "async")]
-            reactor: async_lattice::native::Reactor::new().unwrap(),
-        }
+        #[cfg(feature = "async")]
+        return Self::with_reactor(async_lattice::native::Reactor::new().unwrap());
+        #[cfg(not(feature = "async"))]
+        Self::new()
     }
 }
 
+#[cfg(all(target_os = "macos", not(feature = "async")))]
+impl Default for DarwinBackend {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// An owned utun interface. Dropping the last handle closes the device.
 #[cfg(target_os = "macos")]
-struct DarwinDevice {
+pub struct DarwinDevice {
     utun: Utun,
     #[cfg(feature = "async")]
     queue: crate::utun_io::AsyncQueue,
@@ -147,13 +167,18 @@ impl DeviceProvider for DarwinBackend {
         let utun = Utun::open().map_err(|err| map_error(err, false, false))?;
         let name = utun.name().map_err(|err| map_error(err, false, false))?;
         let index = crate::observe::index(&name).map_err(|err| map_error(err, false, false))?;
-        Ok(DarwinDevice {
+        let device = DarwinDevice {
             utun,
             #[cfg(feature = "async")]
             queue: crate::utun_io::AsyncQueue::new(self.reactor.clone()),
             id: tunnel_lattice_model::DeviceId::new(u64::from(index)),
             control: std::sync::Mutex::new(()),
-        })
+        };
+        if let Some(mtu) = config.mtu {
+            // Reuse the identity-checked mutation path. Failure drops utun.
+            device.apply(DeviceConfigPatch::new(device.id, None, Some(mtu))?)?;
+        }
+        Ok(device)
     }
 }
 
@@ -525,10 +550,7 @@ mod tests {
             check_config(&DeviceConfig::new(DeviceKind::Tun).with_name("wrong")),
             Err(Error::InvalidState)
         ));
-        assert!(matches!(
-            check_config(&DeviceConfig::new(DeviceKind::Tun).with_mtu(1500)),
-            Err(Error::Unsupported)
-        ));
+        assert!(check_config(&DeviceConfig::new(DeviceKind::Tun).with_mtu(1500)).is_ok());
         assert!(matches!(
             check_config(&DeviceConfig::new(DeviceKind::Tun).with_mtu(65536)),
             Err(Error::InvalidState)

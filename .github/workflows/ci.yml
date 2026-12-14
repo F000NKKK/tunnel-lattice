@@ -115,7 +115,20 @@ jobs:
             exit 1
           fi
 
-      - name: Test private Darwin packet readiness without external runtimes
+      - name: Check native macOS facade without external runtimes
+        if: matrix.os == 'macos-latest' && matrix.features.name == 'default'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo clippy -p tunnel-lattice --no-default-features --features macos --all-targets -- -D warnings
+          cargo test -p tunnel-lattice --no-default-features --features macos
+          deps=$(cargo tree -p tunnel-lattice --no-default-features --features macos -e normal,build,dev --prefix none --format '{p}')
+          if printf '%s\n' "$deps" | grep -E '^(tokio(-[^ ]*)?|async-io|async-std|smol|async-executor|tun-rs) v'; then
+            echo "Unexpected external runtime or tunnel implementation"
+            exit 1
+          fi
+
+      - name: Test Darwin packet readiness without external runtimes
         if: matrix.os != 'windows-latest' && matrix.features.name == 'default'
         shell: bash
         run: |
@@ -421,6 +434,16 @@ jobs:
         if: ${{ !cancelled() && matrix.os == 'macos-latest' && matrix.features.name == 'default' }}
         timeout-minutes: 5
         run: sudo env "PATH=$PATH" "HOME=$HOME" cargo test -p tunnel-lattice-backend-darwin --lib -- --ignored --test-threads=1 --nocapture
+
+      - name: Native macOS facade real-device test
+        if: ${{ !cancelled() && matrix.os == 'macos-latest' && matrix.features.name == 'default' }}
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/native-darwin-facade-tests.log"
+          sudo env "PATH=$PATH" "HOME=$HOME" cargo test -p tunnel-lattice --no-default-features --features macos --lib -- --ignored native_darwin_facade_tests:: --test-threads=1 2>&1 | tee "$log"
+          grep -Eq '^test result: ok\. 1 passed;' "$log"
 
       - name: Native Darwin async utun cancellation
         if: ${{ !cancelled() && matrix.os == 'macos-latest' && matrix.features.name == 'default' }}

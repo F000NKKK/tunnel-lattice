@@ -736,3 +736,13 @@ control; the reactor owns readiness and wakeups. No private epoll worker
 or compatibility executor is started. The explicit synchronous tun-rs
 backend remains available while macOS and Windows packet backends are
 migrated. Legacy async tun-rs features are not part of the target design.
+
+## Native macOS facade
+
+With defaults disabled, `macos` selects the native Darwin utun provider
+and the Async Lattice kqueue reactor, not tun-rs. The provider accepts
+automatically named TUN devices with an optional initial MTU and supports
+packet I/O, observation and administrative mutation. TAP, explicit names,
+and feth/BPF packet integration are not available in this provider. The
+explicit synchronous tun-rs backend remains a separate choice; there is
+no automatic fallback on an unsupported request.

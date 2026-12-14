@@ -36,6 +36,9 @@
 //! - `linux`: selects the native Linux TUN/TAP backend and Async Lattice.
 //!   Use `Tunnel::with_reactor(runtime.handle().reactor().clone())`.
 //!   With defaults disabled, no tun-rs or external runtime is required.
+//! - `macos`: selects native Darwin utun and Async Lattice. Supports
+//!   automatically named TUN devices (including initial MTU), not TAP.
+//!   Use the same `Tunnel::with_reactor` constructor as Linux.
 //! - `tun-rs` (default): selects `tunnel-lattice-backend-tunrs`,
 //!   implemented on top of the cross-platform `tun-rs` crate. This is a
 //!   Cargo feature rather than a `target_os` cfg gate so a future
@@ -67,6 +70,8 @@
 pub use tunnel_lattice_async::{PacketBuf, PacketPool, PacketStream};
 #[cfg(all(feature = "linux", target_os = "linux"))]
 pub use tunnel_lattice_backend_linux::{LinuxBackend, LinuxDevice};
+#[cfg(all(feature = "macos", target_os = "macos"))]
+pub use tunnel_lattice_backend_darwin::{DarwinBackend, DarwinDevice};
 #[cfg(feature = "tun-rs")]
 pub use tunnel_lattice_backend_tunrs::{TunRsBackend, TunRsDevice};
 pub use tunnel_lattice_core::{Error, PlatformErrorCode, Result};
@@ -182,6 +187,18 @@ impl Tunnel<LinuxBackend> {
     /// TUN/TAP device remains an explicit, synchronous privileged operation.
     pub fn with_reactor(reactor: tunnel_lattice_backend_linux::Reactor) -> Self {
         Self::new(LinuxBackend::with_reactor(reactor))
+    }
+}
+
+#[cfg(all(feature = "macos", target_os = "macos"))]
+impl Tunnel<DarwinBackend> {
+    /// Selects native macOS utun using the application's reactor.
+    ///
+    /// Only automatically named TUN interfaces are supported. TAP and
+    /// explicit interface names require a different, explicitly selected
+    /// provider. No background worker is started.
+    pub fn with_reactor(reactor: tunnel_lattice_backend_darwin::Reactor) -> Self {
+        Self::new(DarwinBackend::with_reactor(reactor))
     }
 }
 
@@ -1756,6 +1773,38 @@ mod native_linux_facade_tests {
         let device = tunnel
             .open(DeviceConfig::new(DeviceKind::Tun).with_mtu(1400))
             .unwrap();
+        assert!(device.capabilities().contains(Capability::NATIVE_ASYNC));
+        let stream = device.packet_stream(1400).unwrap();
+        drop(stream);
+    }
+}
+
+#[cfg(all(test, feature = "macos", target_os = "macos"))]
+mod native_darwin_facade_tests {
+    use super::*;
+
+    #[test]
+    fn native_provider_reports_only_supported_capabilities() {
+        let reactor = tunnel_lattice_backend_darwin::Reactor::new().unwrap();
+        let tunnel = Tunnel::with_reactor(reactor);
+        assert!(tunnel.capabilities().contains(Capability::NATIVE_ASYNC));
+        assert!(tunnel.capabilities().contains(Capability::DEVICE_MUTATION));
+        assert!(!tunnel.capabilities().contains(Capability::TAP_DEVICES));
+        assert!(matches!(
+            tunnel.open(DeviceConfig::new(DeviceKind::Tap)),
+            Err(Error::Unsupported)
+        ));
+    }
+
+    #[test]
+    #[ignore = "requires macOS privileges to open utun"]
+    fn native_facade_opens_utun_with_initial_mtu_and_packet_stream() {
+        let reactor = tunnel_lattice_backend_darwin::Reactor::new().unwrap();
+        let tunnel = Tunnel::with_reactor(reactor);
+        let device = tunnel
+            .open(DeviceConfig::new(DeviceKind::Tun).with_mtu(1400))
+            .unwrap();
+        assert_eq!(device.snapshot().unwrap().mtu, 1400);
         assert!(device.capabilities().contains(Capability::NATIVE_ASYNC));
         let stream = device.packet_stream(1400).unwrap();
         drop(stream);
