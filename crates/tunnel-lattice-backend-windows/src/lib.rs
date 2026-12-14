@@ -11,6 +11,10 @@ mod contract;
 mod observe;
 
 #[cfg(any(windows, test))]
+#[allow(dead_code)] // Internal control-plane contract.
+mod mtu;
+
+#[cfg(any(windows, test))]
 #[allow(dead_code)] // Internal code is not exposed before backend integration.
 mod lifecycle;
 

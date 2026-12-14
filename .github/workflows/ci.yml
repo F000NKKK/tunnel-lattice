@@ -358,6 +358,16 @@ jobs:
           cargo test -p tunnel-lattice-backend-windows --features async --lib -- --ignored --exact wintun::tests::real_adapter_snapshot_uses_native_luid_and_alias --test-threads=1 2>&1 | tee "$log"
           grep -Eq '^test result: ok\. 1 passed;' "$log"
 
+      - name: Native Windows Wintun dual-stack MTU mutation
+        if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/native-wintun-mtu.log"
+          cargo test -p tunnel-lattice-backend-windows --features async --lib -- --ignored --exact wintun::tests::real_adapter_updates_both_ip_mtu_values --test-threads=1 2>&1 | tee "$log"
+          grep -Eq '^test result: ok\. 1 passed;' "$log"
+
       - name: Native Windows Wintun session event cancellation
         if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
         shell: bash

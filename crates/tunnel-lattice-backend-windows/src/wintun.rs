@@ -161,7 +161,14 @@ impl Adapter<Api> {
     }
 
     fn snapshot(&self) -> tunnel_lattice_core::Result<tunnel_lattice_model::Device> {
-        crate::observe::snapshot(self.luid().map_err(crate::observe::io_error)?)
+        let luid = self.luid().map_err(crate::observe::io_error)?;
+        let mut device = crate::observe::snapshot(luid)?;
+        device.mtu = crate::mtu::read(luid)?.effective();
+        Ok(device)
+    }
+
+    fn set_mtu(&self, mtu: u16) -> tunnel_lattice_core::Result<()> {
+        crate::mtu::set(self.luid().map_err(crate::observe::io_error)?, mtu)
     }
 
     fn create(api: Arc<Api>, name: &str, tunnel_type: &str) -> io::Result<Arc<Self>> {
@@ -270,6 +277,29 @@ mod tests {
         assert_eq!(during.name, before.name);
         drop(session);
         assert_eq!(adapter.snapshot().unwrap().id, before.id);
+    }
+
+    #[test]
+    #[ignore = "requires Wintun 0.14.1 DLL and Windows administrator privileges"]
+    fn real_adapter_updates_both_ip_mtu_values() {
+        let path = std::env::var_os("WINTUN_TEST_DLL").expect("absolute path to trusted CI DLL");
+        // SAFETY: CI explicitly downloads the pinned official Wintun DLL.
+        let api = unsafe { Api::load(Path::new(&path)) }.unwrap();
+        let name = format!("lattice-mtu-{}", std::process::id());
+        let adapter = Adapter::create(api, &name, "Lattice").unwrap();
+        let _session = Session::start(adapter.clone(), 0x20_000).unwrap();
+        let luid = adapter.luid().unwrap();
+        let before = adapter.snapshot().unwrap();
+        for mtu in [1400, 1300] {
+            adapter.set_mtu(mtu).unwrap();
+            let pair = crate::mtu::read(luid).unwrap();
+            assert_eq!(pair.v4, u32::from(mtu));
+            assert_eq!(pair.v6, u32::from(mtu));
+            let after = adapter.snapshot().unwrap();
+            assert_eq!(after.id, before.id);
+            assert_eq!(after.name, before.name);
+            assert_eq!(after.mtu, u32::from(mtu));
+        }
     }
 
     #[test]

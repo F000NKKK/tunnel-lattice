@@ -768,3 +768,13 @@ queries the actual interface alias, MTU and operational state via IP Helper
 `GetIfEntry2`. Identity is the nonzero LUID, not a hash or a mutable interface
 index. Native observation does not mutate addresses, routes or interface
 state. Public device construction and MTU/admin mutation remain pending.
+
+Native Wintun MTU configuration uses the IP-layer IPv4 and IPv6
+`NlMtu` fields, not the physical-link MTU from `GetIfEntry2`.
+The portable snapshot reports the smaller of the two IP MTUs. Both
+existing settings are read before any write, only differing values are
+changed, and a failed IPv6 update compensates an earlier IPv4 update
+while returning the original error. Compensation is best effort; a
+fresh snapshot is authoritative. The initial dual-stack implementation
+requires MTU >= 1280 and both IP families to be available. It does not
+alter routes, addresses or IP-family enablement.
