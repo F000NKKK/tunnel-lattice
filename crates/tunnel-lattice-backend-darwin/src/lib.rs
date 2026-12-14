@@ -25,3 +25,7 @@ mod utun_frame;
 #[cfg(target_os = "macos")]
 #[allow(dead_code)] // The native backend has not yet been exposed.
 mod utun;
+
+#[cfg(any(target_os = "macos", all(test, target_os = "linux", feature = "async")))]
+#[allow(dead_code)] // Private platform backend; exercised without touching interfaces.
+mod utun_io;

@@ -8,10 +8,18 @@ repository.workspace = true
 description = "Experimental native macOS tunnel backend, under development"
 publish = false
 
+[features]
+async = ["dep:async-lattice", "tunnel-lattice-platform/async"]
+
 [dependencies]
 tunnel-lattice-core = { workspace = true }
 tunnel-lattice-model = { workspace = true, features = ["backend"] }
 tunnel-lattice-platform = { workspace = true, features = ["backend"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2.189"
+async-lattice = { workspace = true, features = ["macos"], optional = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+async-lattice = { workspace = true, features = ["linux"] }
 libc = "0.2.189"

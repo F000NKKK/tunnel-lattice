@@ -113,11 +113,26 @@ fn apply_tun(steps: &mut impl ApplySteps, id: DeviceId, patch: &DeviceConfigPatc
 }
 
 #[cfg(target_os = "macos")]
-struct DarwinBackend;
+struct DarwinBackend {
+    #[cfg(feature = "async")]
+    reactor: async_lattice::native::Reactor,
+}
+
+#[cfg(all(test, target_os = "macos"))]
+impl DarwinBackend {
+    fn test_backend() -> Self {
+        Self {
+            #[cfg(feature = "async")]
+            reactor: async_lattice::native::Reactor::new().unwrap(),
+        }
+    }
+}
 
 #[cfg(target_os = "macos")]
 struct DarwinDevice {
     utun: Utun,
+    #[cfg(feature = "async")]
+    queue: crate::utun_io::AsyncQueue,
     id: tunnel_lattice_model::DeviceId,
     control: std::sync::Mutex<()>,
 }
@@ -134,6 +149,8 @@ impl DeviceProvider for DarwinBackend {
         let index = crate::observe::index(&name).map_err(|err| map_error(err, false, false))?;
         Ok(DarwinDevice {
             utun,
+            #[cfg(feature = "async")]
+            queue: crate::utun_io::AsyncQueue::new(self.reactor.clone()),
             id: tunnel_lattice_model::DeviceId::new(u64::from(index)),
             control: std::sync::Mutex::new(()),
         })
@@ -143,14 +160,20 @@ impl DeviceProvider for DarwinBackend {
 #[cfg(target_os = "macos")]
 impl CapabilityProvider for DarwinBackend {
     fn capabilities(&self) -> Capability {
-        Capability::DEVICE_MUTATION
+        let capabilities = Capability::DEVICE_MUTATION;
+        #[cfg(feature = "async")]
+        let capabilities = capabilities | Capability::NATIVE_ASYNC;
+        capabilities
     }
 }
 
 #[cfg(target_os = "macos")]
 impl CapabilityProvider for DarwinDevice {
     fn capabilities(&self) -> Capability {
-        Capability::DEVICE_MUTATION
+        let capabilities = Capability::DEVICE_MUTATION;
+        #[cfg(feature = "async")]
+        let capabilities = capabilities | Capability::NATIVE_ASYNC;
+        capabilities
     }
 }
 
@@ -165,6 +188,23 @@ impl PacketIo for DarwinDevice {
     fn send(&self, buf: &[u8]) -> Result<usize> {
         self.utun
             .send(buf)
+            .map_err(|err| map_error(err, true, false))
+    }
+}
+
+#[cfg(all(target_os = "macos", feature = "async"))]
+impl tunnel_lattice_platform::AsyncPacketIo for DarwinDevice {
+    async fn recv(&self, buf: &mut [u8]) -> Result<usize> {
+        self.queue
+            .recv(self.utun.fd(), buf)
+            .await
+            .map_err(|err| map_error(err, true, true))
+    }
+
+    async fn send(&self, packet: &[u8]) -> Result<usize> {
+        self.queue
+            .send(self.utun.fd(), packet)
+            .await
             .map_err(|err| map_error(err, true, false))
     }
 }
@@ -381,7 +421,7 @@ mod tests {
     #[test]
     #[ignore = "opens a real utun interface and requires macOS privileges"]
     fn opened_tun_has_a_stable_identity_and_observable_snapshot() {
-        let device = DarwinBackend
+        let device = DarwinBackend::test_backend()
             .open(DeviceConfig::new(DeviceKind::Tun))
             .unwrap();
         let id = device.id();
@@ -402,7 +442,7 @@ mod tests {
     #[ignore = "opens and mutates a real utun interface and requires macOS privileges"]
     fn real_tun_mtu_and_admin_patches_are_observable() {
         use tunnel_lattice_model::{AdminState, DesiredAdminState};
-        let device = DarwinBackend
+        let device = DarwinBackend::test_backend()
             .open(DeviceConfig::new(DeviceKind::Tun))
             .unwrap();
         let id = device.id();

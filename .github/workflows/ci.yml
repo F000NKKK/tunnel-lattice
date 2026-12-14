@@ -115,6 +115,18 @@ jobs:
             exit 1
           fi
 
+      - name: Test private Darwin packet readiness without external runtimes
+        if: matrix.os != 'windows-latest' && matrix.features.name == 'default'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test -p tunnel-lattice-backend-darwin --features async --lib
+          deps=$(cargo tree -p tunnel-lattice-backend-darwin --features async -e normal,build,dev --prefix none)
+          if printf '%s\n' "$deps" | grep -E '^(tokio(-[^ ]*)?|async-io|tun-rs) v'; then
+            echo "Unexpected external runtime or tunnel implementation in Darwin packet readiness"
+            exit 1
+          fi
+
       - name: Check synchronous tun-rs backend tests do not pull Tokio or async-io
         if: matrix.features.name == 'default'
         shell: bash

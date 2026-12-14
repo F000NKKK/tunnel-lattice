@@ -1,11 +1,11 @@
 //! Internal synchronous utun socket; not yet a platform provider.
 
 use std::ffi::CStr;
-use std::io::{self, IoSlice, IoSliceMut};
+use std::io;
 use std::mem;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 
-use crate::utun_frame::{BufferTooSmall, address_family, valid_family};
+use crate::utun_io;
 
 const CONTROL_NAME: &[u8] = b"com.apple.net.utun_control\0";
 
@@ -85,86 +85,17 @@ impl Utun {
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "non-UTF-8 utun name"))
     }
 
-    /// Reads one IP packet without silently truncating it.
     pub(crate) fn recv(&self, out: &mut [u8]) -> io::Result<usize> {
-        let mut family = [0u8; 4];
-        let mut sentinel = [0u8; 1];
-        let mut slices = [
-            IoSliceMut::new(&mut family),
-            IoSliceMut::new(&mut *out),
-            IoSliceMut::new(&mut sentinel),
-        ];
-        let n = loop {
-            // SAFETY: slices are live writable buffers and IoSliceMut has iovec layout.
-            let n = unsafe {
-                libc::readv(
-                    self.fd.as_raw_fd(),
-                    slices.as_mut_ptr().cast(),
-                    slices.len() as i32,
-                )
-            };
-            if n >= 0 {
-                break n as usize;
-            }
-            let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::Interrupted {
-                return Err(error);
-            }
-        };
-        if n > out.len() + 4 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, BufferTooSmall));
-        }
-        if n == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "utun channel closed",
-            ));
-        }
-        if n <= 4 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "empty or truncated utun frame",
-            ));
-        }
-        if !valid_family(family, &out[..n - 4]) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "utun address family mismatch",
-            ));
-        }
-        Ok(n - 4)
+        utun_io::read(self.fd.as_fd(), out, false)
     }
 
-    /// Writes one IP packet, prepending the address-family header.
     pub(crate) fn send(&self, packet: &[u8]) -> io::Result<usize> {
-        let family = address_family(packet)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid IP packet"))?
-            .to_be_bytes();
-        let slices = [IoSlice::new(&family), IoSlice::new(packet)];
-        let n = loop {
-            // SAFETY: slices are valid readable buffers and IoSlice has iovec layout.
-            let n = unsafe {
-                libc::writev(
-                    self.fd.as_raw_fd(),
-                    slices.as_ptr().cast(),
-                    slices.len() as i32,
-                )
-            };
-            if n >= 0 {
-                break n as usize;
-            }
-            let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::Interrupted {
-                return Err(error);
-            }
-        };
-        if n != packet.len() + 4 {
-            return Err(io::Error::new(
-                io::ErrorKind::WriteZero,
-                "partial utun packet",
-            ));
-        }
-        Ok(packet.len())
+        utun_io::write(self.fd.as_fd(), packet, false)
+    }
+
+    #[cfg(feature = "async")]
+    pub(crate) fn fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        self.fd.as_fd()
     }
 }
 
