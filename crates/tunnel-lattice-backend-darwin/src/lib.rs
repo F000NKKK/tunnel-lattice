@@ -1,4 +1,4 @@
-//! Native macOS utun provider. TAP remains under development.
+//! Native macOS utun and feth/BPF providers.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 

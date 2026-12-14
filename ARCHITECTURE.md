@@ -838,3 +838,11 @@ uses a single FIFO admission permit so a read that drains a kernel buffer
 into user-space records cannot strand another reader on kqueue. The
 blocking API shares that permit when async is enabled. No public TAP
 capability is advertised until real packet and lifecycle tests pass.
+
+DarwinBackend now dispatches automatically named TUN devices to utun and
+TAP devices to the owned feth/BPF pair. Both implement the same packet,
+observation and mutation traits; only the backend advertises TAP device
+creation. MAC observation and mutation, explicitly requested names and
+hardware multiqueue remain unsupported by this native profile. The
+privileged facade suite must execute both device kinds. SDK remains pinned
+to the previously verified TUN-only revision pending validation.

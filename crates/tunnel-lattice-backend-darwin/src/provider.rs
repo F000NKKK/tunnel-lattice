@@ -1,4 +1,4 @@
-//! Native TUN-only provider boundary. TAP is not yet exposed.
+//! Native Darwin TUN and TAP provider boundary.
 
 use std::io;
 
@@ -16,16 +16,13 @@ use tunnel_lattice_platform::{
 };
 
 #[cfg(target_os = "macos")]
-use crate::utun::Utun;
+use crate::{tap::Tap, utun::Utun};
 
-/// Validate without a native call. The initial implementation only accepts
-/// automatically named TUN devices; the initial MTU is optional.
+/// Validate without a native call. Only automatically named devices
+/// are supported; MAC mutation is not yet available.
 fn check_config(config: &DeviceConfig) -> Result<()> {
-    if config.kind != DeviceKind::Tun {
-        return Err(Error::Unsupported);
-    }
     precheck_open(HostOs::Macos, config)?;
-    if config.name.is_some() {
+    if config.name.is_some() || config.mac.is_some() {
         return Err(Error::Unsupported);
     }
     // Both are optional capability requests and are ignored off Linux.
@@ -109,7 +106,7 @@ fn apply_tun(steps: &mut impl ApplySteps, id: DeviceId, patch: &DeviceConfigPatc
     )
 }
 
-/// Native Darwin utun provider. Opens no interface until requested.
+/// Native Darwin utun and feth/BPF provider. Opens no interface until requested.
 #[cfg(target_os = "macos")]
 #[derive(Clone)]
 pub struct DarwinBackend {
@@ -151,12 +148,20 @@ impl Default for DarwinBackend {
     }
 }
 
-/// An owned utun interface. Dropping the last handle closes the device.
+#[cfg(target_os = "macos")]
+enum NativeDevice {
+    Tun(Utun),
+    Tap(Tap),
+}
+
+/// An owned native interface. Dropping the last handle closes its resources.
 #[cfg(target_os = "macos")]
 pub struct DarwinDevice {
-    utun: Utun,
+    native: NativeDevice,
     #[cfg(feature = "async")]
     queue: crate::utun_io::AsyncQueue,
+    #[cfg(feature = "async")]
+    reactor: async_lattice::native::Reactor,
     id: tunnel_lattice_model::DeviceId,
     control: std::sync::Mutex<()>,
 }
@@ -168,18 +173,36 @@ impl DeviceProvider for DarwinBackend {
 
     fn open(&self, config: DeviceConfig) -> Result<DarwinDevice> {
         check_config(&config)?;
-        let utun = Utun::open().map_err(|err| map_error(err, false, false))?;
-        let name = utun.name().map_err(|err| map_error(err, false, false))?;
-        let index = crate::observe::index(&name).map_err(|err| map_error(err, false, false))?;
+        let (native, id) = match config.kind {
+            DeviceKind::Tun => {
+                let utun = Utun::open().map_err(|err| map_error(err, false, false))?;
+                let name = utun.name().map_err(|err| map_error(err, false, false))?;
+                let index = crate::observe::index(&name).map_err(|err| map_error(err, false, false))?;
+                (NativeDevice::Tun(utun), DeviceId::new(u64::from(index)))
+            }
+            DeviceKind::Tap => {
+                let mtu = config
+                    .mtu
+                    .map(|mtu| u16::try_from(mtu).map_err(|_| Error::InvalidState))
+                    .transpose()?;
+                let tap = Tap::open(mtu)?;
+                let id = tap.id();
+                (NativeDevice::Tap(tap), id)
+            }
+            _ => return Err(Error::Unsupported),
+        };
         let device = DarwinDevice {
-            utun,
+            native,
             #[cfg(feature = "async")]
             queue: crate::utun_io::AsyncQueue::new(self.reactor.clone()),
-            id: tunnel_lattice_model::DeviceId::new(u64::from(index)),
+            #[cfg(feature = "async")]
+            reactor: self.reactor.clone(),
+            id,
             control: std::sync::Mutex::new(()),
         };
-        if let Some(mtu) = config.mtu {
-            // Reuse the identity-checked mutation path. Failure drops utun.
+        if config.kind == DeviceKind::Tun
+            && let Some(mtu) = config.mtu
+        {
             device.apply(DeviceConfigPatch::new(device.id, None, Some(mtu))?)?;
         }
         Ok(device)
@@ -189,7 +212,7 @@ impl DeviceProvider for DarwinBackend {
 #[cfg(target_os = "macos")]
 impl CapabilityProvider for DarwinBackend {
     fn capabilities(&self) -> Capability {
-        let capabilities = Capability::DEVICE_MUTATION;
+        let capabilities = Capability::DEVICE_MUTATION | Capability::TAP_DEVICES;
         #[cfg(feature = "async")]
         let capabilities = capabilities | Capability::NATIVE_ASYNC;
         capabilities
@@ -209,32 +232,38 @@ impl CapabilityProvider for DarwinDevice {
 #[cfg(target_os = "macos")]
 impl PacketIo for DarwinDevice {
     fn recv(&self, buf: &mut [u8]) -> Result<usize> {
-        self.utun
-            .recv(buf)
-            .map_err(|err| map_error(err, true, true))
+        match &self.native {
+            NativeDevice::Tun(utun) => utun.recv(buf),
+            NativeDevice::Tap(tap) => tap.bpf.recv_blocking(buf),
+        }
+        .map_err(|err| map_error(err, true, true))
     }
 
     fn send(&self, buf: &[u8]) -> Result<usize> {
-        self.utun
-            .send(buf)
-            .map_err(|err| map_error(err, true, false))
+        match &self.native {
+            NativeDevice::Tun(utun) => utun.send(buf),
+            NativeDevice::Tap(tap) => tap.bpf.send_blocking(buf),
+        }
+        .map_err(|err| map_error(err, true, false))
     }
 }
 
 #[cfg(all(target_os = "macos", feature = "async"))]
 impl tunnel_lattice_platform::AsyncPacketIo for DarwinDevice {
     async fn recv(&self, buf: &mut [u8]) -> Result<usize> {
-        self.queue
-            .recv(self.utun.fd(), buf)
-            .await
-            .map_err(|err| map_error(err, true, true))
+        match &self.native {
+            NativeDevice::Tun(utun) => self.queue.recv(utun.fd(), buf).await,
+            NativeDevice::Tap(tap) => tap.bpf.recv(&self.reactor, buf).await,
+        }
+        .map_err(|err| map_error(err, true, true))
     }
 
     async fn send(&self, packet: &[u8]) -> Result<usize> {
-        self.queue
-            .send(self.utun.fd(), packet)
-            .await
-            .map_err(|err| map_error(err, true, false))
+        match &self.native {
+            NativeDevice::Tun(utun) => self.queue.send(utun.fd(), packet).await,
+            NativeDevice::Tap(tap) => tap.bpf.send(&self.reactor, packet).await,
+        }
+        .map_err(|err| map_error(err, true, false))
     }
 }
 
@@ -251,8 +280,22 @@ impl DeviceObserver for DarwinDevice {
             .control
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let name = self.utun.name().map_err(snapshot_error)?;
-        snapshot_by_name(self.id, name, crate::observe::index, crate::observe::state)
+        match &self.native {
+            NativeDevice::Tun(utun) => {
+                let name = utun.name().map_err(snapshot_error)?;
+                snapshot_by_name(self.id, name, crate::observe::index, crate::observe::state)
+            }
+            NativeDevice::Tap(tap) => {
+                let (name, mtu, admin) = tap.snapshot()?;
+                Ok(tunnel_lattice_model::Device::new(
+                    self.id,
+                    name,
+                    DeviceKind::Tap,
+                    mtu,
+                    admin,
+                ))
+            }
+        }
     }
 }
 
@@ -264,7 +307,10 @@ impl DarwinSteps<'_> {
     /// Check identity immediately before a name-based operation. Darwin's
     /// ioctl API cannot make this check atomic with mutation.
     fn name(&self) -> Result<String> {
-        let name = self.0.utun.name().map_err(snapshot_error)?;
+        let NativeDevice::Tun(utun) = &self.0.native else {
+            return Err(Error::InvalidState);
+        };
+        let name = utun.name().map_err(snapshot_error)?;
         let index = crate::observe::index(&name).map_err(snapshot_error)?;
         if u64::from(index) != self.0.id.value() {
             return Err(Error::NotFound);
@@ -309,7 +355,45 @@ impl DeviceMutator for DarwinDevice {
             .control
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        apply_tun(&mut DarwinSteps(self), self.id, &patch)
+        match &self.native {
+            NativeDevice::Tun(_) => apply_tun(&mut DarwinSteps(self), self.id, &patch),
+            NativeDevice::Tap(tap) => apply_patch(
+                &mut TapSteps(tap),
+                ApplyTarget {
+                    id: self.id,
+                    kind: DeviceKind::Tap,
+                    mac_mutation: false,
+                },
+                &patch,
+            ),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+struct TapSteps<'a>(&'a Tap);
+
+#[cfg(target_os = "macos")]
+impl ApplySteps for TapSteps<'_> {
+    fn mtu(&mut self) -> Result<u16> {
+        let (_, mtu, _) = self.0.snapshot()?;
+        u16::try_from(mtu).map_err(|_| Error::InvalidState)
+    }
+
+    fn set_mtu(&mut self, mtu: u16) -> Result<()> {
+        self.0.set_mtu(mtu)
+    }
+
+    fn mac(&mut self) -> Result<tunnel_lattice_model::MacAddress> {
+        Err(Error::Unsupported)
+    }
+
+    fn set_mac(&mut self, _: tunnel_lattice_model::MacAddress) -> Result<()> {
+        Err(Error::Unsupported)
+    }
+
+    fn set_up(&mut self, up: bool) -> Result<()> {
+        self.0.set_up(up)
     }
 }
 
@@ -505,9 +589,12 @@ mod tests {
         let device = backend.open(DeviceConfig::new(DeviceKind::Tun)).unwrap();
         let before = device.snapshot().unwrap();
         assert!(device.capabilities().contains(Capability::NATIVE_ASYNC));
+        let NativeDevice::Tun(utun) = &device.native else {
+            panic!("expected utun");
+        };
         let flags = || {
             // SAFETY: F_GETFL only observes the live descriptor owned by device.
-            let flags = unsafe { libc::fcntl(device.utun.fd().as_raw_fd(), libc::F_GETFL) };
+            let flags = unsafe { libc::fcntl(utun.fd().as_raw_fd(), libc::F_GETFL) };
             assert!(flags >= 0);
             flags
         };
@@ -554,7 +641,10 @@ mod tests {
 
         let backend = DarwinBackend::test_backend();
         let device = backend.open(DeviceConfig::new(DeviceKind::Tun)).unwrap();
-        let name = device.utun.name().unwrap();
+        let NativeDevice::Tun(utun) = &device.native else {
+            panic!("expected utun");
+        };
+        let name = utun.name().unwrap();
         // This address pair belongs only to the point-to-point interface
         // owned by device; dropping it also discards its connected route.
         let local = Ipv4Addr::new(198, 51, 100, 1);
@@ -690,8 +780,9 @@ mod tests {
     #[test]
     fn unsupported_and_invalid_requests_fail_before_native_calls() {
         assert!(check_config(&DeviceConfig::new(DeviceKind::Tun)).is_ok());
+        assert!(check_config(&DeviceConfig::new(DeviceKind::Tap)).is_ok());
         assert!(matches!(
-            check_config(&DeviceConfig::new(DeviceKind::Tap)),
+            check_config(&DeviceConfig::new(DeviceKind::Tap).with_name("feth1")),
             Err(Error::Unsupported)
         ));
         assert!(matches!(

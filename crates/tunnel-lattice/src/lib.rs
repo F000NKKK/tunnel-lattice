@@ -39,8 +39,8 @@
 //! - `windows`: selects native Wintun TUN and Async Lattice. Load a trusted
 //!   Wintun DLL using `WindowsBackend::with_reactor`, then `Tunnel::new`.
 //!   TAP is not yet supported.
-//! - `macos`: selects native Darwin utun and Async Lattice. Supports
-//!   automatically named TUN devices (including initial MTU), not TAP.
+//! - `macos`: selects native Darwin utun, feth/BPF and Async Lattice.
+//!   Supports automatically named TUN and TAP devices, including initial MTU.
 //!   Use the same `Tunnel::with_reactor` constructor as Linux.
 //! - `tun-rs` (default): selects `tunnel-lattice-backend-tunrs`,
 //!   implemented on top of the cross-platform `tun-rs` crate. This is a
@@ -197,11 +197,10 @@ impl Tunnel<LinuxBackend> {
 
 #[cfg(all(feature = "macos", target_os = "macos"))]
 impl Tunnel<DarwinBackend> {
-    /// Selects native macOS utun using the application's reactor.
+    /// Selects native macOS utun and feth/BPF using the application's reactor.
     ///
-    /// Only automatically named TUN interfaces are supported. TAP and
-    /// explicit interface names require a different, explicitly selected
-    /// provider. No background worker is started.
+    /// Only automatically named TUN and TAP interfaces are supported.
+    /// No background worker is started.
     pub fn with_reactor(reactor: tunnel_lattice_backend_darwin::Reactor) -> Self {
         Self::new(DarwinBackend::with_reactor(reactor))
     }
@@ -1794,9 +1793,9 @@ mod native_darwin_facade_tests {
         let tunnel = Tunnel::with_reactor(reactor);
         assert!(tunnel.capabilities().contains(Capability::NATIVE_ASYNC));
         assert!(tunnel.capabilities().contains(Capability::DEVICE_MUTATION));
-        assert!(!tunnel.capabilities().contains(Capability::TAP_DEVICES));
+        assert!(tunnel.capabilities().contains(Capability::TAP_DEVICES));
         assert!(matches!(
-            tunnel.open(DeviceConfig::new(DeviceKind::Tap)),
+            tunnel.open(DeviceConfig::new(DeviceKind::Tap).with_name("feth1")),
             Err(Error::Unsupported)
         ));
     }
@@ -1813,6 +1812,29 @@ mod native_darwin_facade_tests {
         assert!(device.capabilities().contains(Capability::NATIVE_ASYNC));
         let stream = device.packet_stream(1400).unwrap();
         drop(stream);
+    }
+    #[test]
+    #[ignore = "requires macOS privileges to open a feth pair and BPF"]
+    fn native_facade_opens_tap_and_mutates_paired_interface() {
+        let reactor = tunnel_lattice_backend_darwin::Reactor::new().unwrap();
+        let tunnel = Tunnel::with_reactor(reactor);
+        let device = tunnel
+            .open(DeviceConfig::new(DeviceKind::Tap).with_mtu(1400))
+            .unwrap();
+        let before = device.snapshot().unwrap();
+        assert_eq!(before.kind, DeviceKind::Tap);
+        assert!(before.name.starts_with("feth"));
+        assert_eq!(before.mtu, 1400);
+        assert_eq!(before.recv_buffer_len(), 1418);
+        assert!(device.capabilities().contains(Capability::NATIVE_ASYNC));
+        assert!(!device.capabilities().contains(Capability::MAC_MUTATION));
+        drop(device.packet_stream(before.recv_buffer_len()).unwrap());
+        device
+            .apply(DeviceConfigPatch::new(before.id, None, Some(1300)).unwrap())
+            .unwrap();
+        let after = device.snapshot().unwrap();
+        assert_eq!(after.id, before.id);
+        assert_eq!(after.mtu, 1300);
     }
 }
 

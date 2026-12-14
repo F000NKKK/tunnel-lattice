@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Native macOS utun backend with caller-owned Async Lattice readiness"
+description = "Native macOS utun and feth/BPF backend with caller-owned Async Lattice readiness"
 
 [features]
 async = ["dep:async-lattice", "tunnel-lattice-platform/async"]
