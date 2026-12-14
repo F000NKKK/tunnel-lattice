@@ -133,6 +133,17 @@ unsafe impl PacketApi for Api {
     }
 }
 
+// SAFETY: Wintun's adapter operations can be called from different threads.
+// The adapter is reference counted, its session retains ownership, and
+// the DLL is held until the last native object is released.
+unsafe impl Send for Adapter<Api> {}
+unsafe impl Sync for Adapter<Api> {}
+
+// SAFETY: moving a Wintun session between threads is supported by Wintun.
+// SharedSession serializes native operations and session destruction;
+// no generic or fake Session receives this assertion.
+unsafe impl Send for Session<Api> {}
+
 impl Lifecycle for Api {
     unsafe fn close_adapter(&self, handle: NonNull<c_void>) {
         // SAFETY: forwarded from the Lifecycle contract.
@@ -292,6 +303,157 @@ impl ManagedSession {
 #[cfg(all(test, feature = "async"))]
 mod traffic_test;
 
+/// Shared asynchronous data plane. Native packet operations and lifecycle
+/// transitions use the same short-lived mutex; no guard crosses an await.
+/// A generation identifies a running session, even across a rapid Down/Up.
+/// Only one reader may arm the auto-reset event, but queued readers can be
+/// cancelled independently through Async Lattice's FIFO semaphore.
+#[cfg(feature = "async")]
+struct SharedSession {
+    state: std::sync::Mutex<(u64, ManagedSession)>,
+    changed: async_lattice::runtime::signal::ChangeSignal,
+    readers: Arc<async_lattice::runtime::semaphore::Semaphore>,
+    reactor: async_lattice::native::Reactor,
+}
+
+#[cfg(feature = "async")]
+impl SharedSession {
+    fn new(device: ManagedSession, reactor: async_lattice::native::Reactor) -> Self {
+        Self {
+            state: std::sync::Mutex::new((0, device)),
+            changed: async_lattice::runtime::signal::ChangeSignal::new(),
+            readers: async_lattice::runtime::semaphore::Semaphore::new(1),
+            reactor,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, (u64, ManagedSession)> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn set_up(&self, up: bool) -> tunnel_lattice_core::Result<()> {
+        {
+            let mut state = self.lock();
+            if state.1.session().is_ok() == up {
+                return Ok(());
+            }
+            let generation = state
+                .0
+                .checked_add(1)
+                .ok_or(tunnel_lattice_core::Error::InvalidState)?;
+            state.1.set_up(up).map_err(crate::observe::io_error)?;
+            state.0 = generation;
+        }
+        // Never invoke a task waker while the native state is locked.
+        self.changed.notify();
+        Ok(())
+    }
+
+    fn generation(&self) -> tunnel_lattice_core::Result<u64> {
+        let mut state = self.lock();
+        state.1.session()?;
+        Ok(state.0)
+    }
+
+    fn snapshot(&self) -> tunnel_lattice_core::Result<tunnel_lattice_model::Device> {
+        self.lock().1.snapshot()
+    }
+
+    async fn recv(&self, out: &mut [u8]) -> tunnel_lattice_core::Result<usize> {
+        use async_lattice::runtime::race::{Either, race};
+        use crate::packet::ReceiveError;
+        use tunnel_lattice_core::Error;
+
+        let generation = self.generation()?;
+        let _reader = self.readers.acquire().await.map_err(|_| Error::Disconnected)?;
+        loop {
+            let listener = self.changed.listen();
+            let wait = {
+                let mut state = self.lock();
+                if state.0 != generation {
+                    return Err(Error::Disconnected);
+                }
+                let session = state.1.session()?;
+                match session.try_receive_into(out) {
+                    Ok(n) => return Ok(n),
+                    Err(ReceiveError::NoData) => {}
+                    Err(error) => return Err(map_receive(error)),
+                }
+                let event = session.read_event().map_err(crate::observe::io_error)?;
+                // SAFETY: Wintun owns a live event while the session is
+                // locked. The reactor duplicates it before we unlock; its
+                // callback never touches the session or ring.
+                unsafe { self.reactor.wait_event(event) }.map_err(crate::observe::io_error)?
+            };
+            // Both branches recheck generation before touching the ring.
+            // A delayed notification from a previous transition is harmless.
+            if let Either::Second(result) = race(listener.wait(), wait).await {
+                result.map_err(crate::observe::io_error)?;
+            }
+        }
+    }
+
+    async fn send(&self, packet: &[u8]) -> tunnel_lattice_core::Result<usize> {
+        use crate::packet::SendError;
+        use async_lattice::runtime::race::race;
+        use std::time::{Duration, Instant};
+        use tunnel_lattice_core::Error;
+
+        let generation = self.generation()?;
+        let mut backoff = Duration::from_millis(1);
+        loop {
+            let listener = self.changed.listen();
+            {
+                let mut state = self.lock();
+                if state.0 != generation {
+                    return Err(Error::Disconnected);
+                }
+                match state.1.session()?.try_send(packet) {
+                    Ok(n) => return Ok(n),
+                    Err(SendError::RingFull) => {}
+                    Err(error) => return Err(map_send(error)),
+                }
+            }
+            // Wintun has no writable event. Only an unallocated send can
+            // wait here; cancellation never leaves an outstanding ring slot.
+            let _ = race(
+                listener.wait(),
+                self.reactor.sleep_until(Instant::now() + backoff),
+            )
+            .await;
+            backoff = (backoff * 2).min(Duration::from_millis(8));
+        }
+    }
+}
+
+#[cfg(feature = "async")]
+fn map_receive(error: crate::packet::ReceiveError) -> tunnel_lattice_core::Error {
+    use crate::packet::ReceiveError;
+    use tunnel_lattice_core::{Error, PlatformErrorCode};
+    match error {
+        ReceiveError::BufferTooSmall { .. } => Error::BufferTooSmall,
+        ReceiveError::InvalidPacketLength => Error::InvalidState,
+        ReceiveError::Disconnected => Error::Disconnected,
+        ReceiveError::CorruptRing => Error::Platform(PlatformErrorCode::Windows(13)),
+        ReceiveError::NoData => Error::Platform(PlatformErrorCode::Windows(259)),
+        ReceiveError::Io(error) => crate::observe::io_error(error),
+    }
+}
+
+#[cfg(feature = "async")]
+fn map_send(error: crate::packet::SendError) -> tunnel_lattice_core::Error {
+    use crate::packet::SendError;
+    use tunnel_lattice_core::{Error, PlatformErrorCode};
+    match error {
+        SendError::InvalidPacketLength => Error::InvalidState,
+        SendError::Disconnected => Error::Disconnected,
+        SendError::RingFull => Error::Platform(PlatformErrorCode::Windows(111)),
+        SendError::Io(error) => crate::observe::io_error(error),
+    }
+}
+
 #[cfg(all(test, feature = "async"))]
 mod tests {
     use super::*;
@@ -380,6 +542,57 @@ mod tests {
             assert!(device.session().is_ok());
             wait_state(&device, AdminState::Up);
         }
+    }
+
+    #[test]
+    #[ignore = "requires Wintun 0.14.1 DLL and Windows administrator privileges"]
+    fn real_shared_readers_reject_old_generation_after_restart() {
+        use std::{
+            future::Future,
+            task::{Context, Poll, Waker},
+        };
+        use tunnel_lattice_core::Error;
+
+        let path = std::env::var_os("WINTUN_TEST_DLL").expect("absolute path to trusted CI DLL");
+        // SAFETY: CI explicitly downloads the pinned official Wintun DLL.
+        let api = unsafe { Api::load(Path::new(&path)) }.unwrap();
+        let name = format!("lattice-shared-{}", std::process::id());
+        let adapter = Adapter::create(api, &name, "Lattice").unwrap();
+        let reactor = async_lattice::native::Reactor::new().unwrap();
+        let device = SharedSession::new(
+            ManagedSession::start(adapter, 0x20_000).unwrap(),
+            reactor.clone(),
+        );
+        let before = device.snapshot().unwrap();
+        let mut first_buf = vec![0; 65535];
+        let mut second_buf = vec![0; 65535];
+        let mut cx = Context::from_waker(Waker::noop());
+        // Drain any startup traffic until the first reader is genuinely
+        // pending. The next reader must queue behind that event waiter.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut first = loop {
+            assert!(Instant::now() < deadline);
+            let mut read = Box::pin(device.recv(&mut first_buf));
+            match read.as_mut().poll(&mut cx) {
+                Poll::Pending => break read,
+                Poll::Ready(Ok(_)) => {}
+                Poll::Ready(Err(error)) => panic!("read failed: {error:?}"),
+            }
+        };
+        let mut second = Box::pin(device.recv(&mut second_buf));
+        assert!(second.as_mut().poll(&mut cx).is_pending());
+
+        device.set_up(false).unwrap();
+        device.set_up(true).unwrap();
+        assert_eq!(device.snapshot().unwrap().id, before.id);
+        let (first_result, second_result) = reactor
+            .block_on_until(Instant::now() + Duration::from_secs(2), async {
+                async_lattice::join!(first.as_mut(), second.as_mut())
+            })
+            .unwrap();
+        assert!(matches!(first_result, Err(Error::Disconnected)));
+        assert!(matches!(second_result, Err(Error::Disconnected)));
+        assert_eq!(device.readers.available_permits(), 1);
     }
 
     #[test]

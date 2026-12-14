@@ -786,3 +786,15 @@ requests are idempotent and a failed restart leaves the session absent.
 These transitions currently require exclusive access. Sharing this state
 with pending async readers/writers and preserving cancellation semantics
 is still required before exposing a public provider.
+
+The internal shared Windows data plane serializes short native ring calls
+and administrative transitions using one state mutex. A FIFO Async Lattice
+semaphore admits at most one reader to the Wintun auto-reset event, while
+other readers queue independently. Generation checks prevent a pending
+read or send from migrating into a replacement session after Down/Up.
+A change signal interrupts pending event waits and send backoff. No native
+state guard crosses an await; the reactor owns its duplicate event handle.
+Only Wintun-specific ownership types are marked Send (the adapter is also
+Sync); no generic native handle wrapper is made thread safe by assertion.
+This remains internal until provider and blocking packet-I/O contracts are
+integrated and verified.

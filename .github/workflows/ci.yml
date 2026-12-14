@@ -378,6 +378,16 @@ jobs:
           cargo test -p tunnel-lattice-backend-windows --features async --lib -- --ignored --exact wintun::tests::real_managed_session_restarts_without_replacing_adapter --test-threads=1 2>&1 | tee "$log"
           grep -Eq '^test result: ok\. 1 passed;' "$log"
 
+      - name: Native Windows Wintun shared readers and restart
+        if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/native-wintun-shared.log"
+          cargo test -p tunnel-lattice-backend-windows --features async --lib -- --ignored --exact wintun::tests::real_shared_readers_reject_old_generation_after_restart --test-threads=1 2>&1 | tee "$log"
+          grep -Eq '^test result: ok\. 1 passed;' "$log"
+
       - name: Native Windows Wintun session event cancellation
         if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
         shell: bash
