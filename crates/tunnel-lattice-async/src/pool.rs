@@ -63,7 +63,7 @@ use std::alloc::{Layout, alloc_zeroed, dealloc, handle_alloc_error};
 use std::fmt;
 use std::future::Future;
 use std::mem;
-use std::ops::{Deref, DerefMut};
+use std::ops::{Deref, DerefMut, Range};
 #[cfg(test)]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
@@ -1161,6 +1161,26 @@ impl PacketBuf {
         self.assert_contained();
     }
 
+    /// Retains only the specified byte range of the current view, without
+    /// copying data or releasing its pool slot.
+    ///
+    /// The range is relative to the current view, not the original slot.
+    /// Returns `Error::InvalidState` and leaves the view unchanged if the
+    /// range is reversed or exceeds the current length.
+    #[inline]
+    pub fn retain_range(&mut self, range: Range<usize>) -> Result<()> {
+        if range.start > range.end || range.end > self.len() {
+            return Err(Error::InvalidState);
+        }
+        // Both endpoints are inside the existing view. Its end cannot
+        // move forward, and even an empty view remains in the same slot.
+        self.off += range.start as u32;
+        self.len = (range.end - range.start) as u32;
+        #[cfg(test)]
+        self.assert_contained();
+        Ok(())
+    }
+
     /// Shortens the view to its first `len` bytes. Has no effect if `len`
     /// is not less than the current length.
     pub fn truncate(&mut self, len: usize) {
@@ -1847,6 +1867,47 @@ mod tests {
         buf.advance(3);
         assert!(buf.is_empty());
         assert_eq!(buf, []);
+    }
+
+    #[test]
+    fn retain_range_keeps_the_same_slot_and_rejects_invalid_ranges() {
+        let pool = PacketPool::new(1, 16).unwrap();
+        let mut guard = take(&pool);
+        guard.as_mut_slice()[..8].copy_from_slice(b"abcdefgh");
+        let mut buf = guard.into_buf(8).unwrap();
+        let original = buf.as_ptr();
+        buf.retain_range(2..7).unwrap();
+        assert_eq!(&*buf, b"cdefg");
+        assert_eq!(buf.as_ptr(), original.wrapping_add(2));
+        assert_eq!(pool.available(), 0);
+
+        assert!(matches!(buf.retain_range(0..6), Err(Error::InvalidState)));
+        let reversed = std::ops::Range { start: 4, end: 3 };
+        assert!(matches!(buf.retain_range(reversed), Err(Error::InvalidState)));
+        assert_eq!(&*buf, b"cdefg");
+        assert_eq!(buf.as_ptr(), original.wrapping_add(2));
+
+        buf.retain_range(1..4).unwrap();
+        assert_eq!(&*buf, b"def");
+        assert_eq!(buf.as_ptr(), original.wrapping_add(3));
+        buf.retain_range(3..3).unwrap();
+        assert!(buf.is_empty());
+        assert_eq!(buf.as_ptr(), original.wrapping_add(6));
+        assert_eq!(pool.available(), 0);
+        drop(buf);
+        assert_eq!(pool.available(), 1);
+    }
+
+    #[test]
+    fn retain_empty_range_at_full_slot_end_releases_correct_slot() {
+        let pool = PacketPool::new(2, 64).unwrap();
+        let mut first = take_buf(&pool, 64);
+        let second = take_buf(&pool, 64);
+        first.retain_range(64..64).unwrap();
+        drop(first);
+        assert_eq!(pool.available(), 1);
+        drop(second);
+        assert_eq!(pool.available(), 2);
     }
 
     #[test]
