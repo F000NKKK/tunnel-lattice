@@ -539,6 +539,109 @@ mod tests {
         }
     }
 
+    #[cfg(all(target_os = "macos", feature = "async"))]
+    #[test]
+    #[ignore = "configures a disposable utun and requires macOS administrator privileges"]
+    fn real_utun_async_receives_kernel_udp() {
+        use std::{
+            ffi::CString,
+            net::{Ipv4Addr, UdpSocket},
+            os::fd::AsRawFd,
+            process::Command,
+            time::{Duration, Instant},
+        };
+        use tunnel_lattice_platform::AsyncPacketIo;
+
+        let backend = DarwinBackend::test_backend();
+        let device = backend.open(DeviceConfig::new(DeviceKind::Tun)).unwrap();
+        let name = device.utun.name().unwrap();
+        // This address pair belongs only to the point-to-point interface
+        // owned by device; dropping it also discards its connected route.
+        let local = Ipv4Addr::new(198, 51, 100, 1);
+        let remote = Ipv4Addr::new(198, 51, 100, 2);
+        let configured = Command::new("/sbin/ifconfig")
+            .args([
+                &name,
+                "inet",
+                &local.to_string(),
+                &remote.to_string(),
+                "netmask",
+                "255.255.255.255",
+                "up",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            configured.status.success(),
+            "configure disposable utun: {}",
+            String::from_utf8_lossy(&configured.stderr)
+        );
+
+        let name = CString::new(name).unwrap();
+        // SAFETY: name points to a live, NUL-terminated interface name.
+        let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
+        assert_ne!(index, 0);
+        let socket = UdpSocket::bind((local, 0)).unwrap();
+        // SAFETY: socket owns an open IPv4 UDP descriptor. IP_BOUND_IF
+        // takes a pointer to a host-order unsigned interface index.
+        let bound = unsafe {
+            libc::setsockopt(
+                socket.as_raw_fd(),
+                libc::IPPROTO_IP,
+                libc::IP_BOUND_IF,
+                (&raw const index).cast(),
+                std::mem::size_of_val(&index) as libc::socklen_t,
+            )
+        };
+        if bound != 0 {
+            panic!(
+                "bind UDP traffic to disposable utun: {}",
+                io::Error::last_os_error()
+            );
+        }
+
+        let source_port = socket.local_addr().unwrap().port();
+        let destination_port = 39091_u16;
+        let payload = b"lattice-native-utun";
+        assert_eq!(
+            socket.send_to(payload, (remote, destination_port)).unwrap(),
+            payload.len()
+        );
+        backend
+            .reactor
+            .block_on_until(Instant::now() + Duration::from_secs(3), async {
+                let mut packet = [0; 2048];
+                // Ignore link setup traffic, but never accept another flow.
+                for _ in 0..32 {
+                    let len = AsyncPacketIo::recv(&device, &mut packet).await.unwrap();
+                    let packet = &packet[..len];
+                    if packet.len() < 28
+                        || packet[0] >> 4 != 4
+                        || packet[9] != 17
+                        || packet[12..16] != local.octets()
+                        || packet[16..20] != remote.octets()
+                    {
+                        continue;
+                    }
+                    let ip_header_len = usize::from(packet[0] & 15) * 4;
+                    assert!(ip_header_len >= 20);
+                    assert_eq!(usize::from(u16::from_be_bytes([packet[2], packet[3]])), len);
+                    let udp = &packet[ip_header_len..];
+                    assert!(udp.len() >= 8);
+                    if u16::from_be_bytes([udp[0], udp[1]]) != source_port
+                        || u16::from_be_bytes([udp[2], udp[3]]) != destination_port
+                    {
+                        continue;
+                    }
+                    assert_eq!(usize::from(u16::from_be_bytes([udp[4], udp[5]])), udp.len());
+                    assert_eq!(&udp[8..], payload);
+                    return;
+                }
+                panic!("disposable utun did not receive the expected kernel UDP packet");
+            })
+            .unwrap();
+    }
+
     #[test]
     fn unsupported_and_invalid_requests_fail_before_native_calls() {
         assert!(check_config(&DeviceConfig::new(DeviceKind::Tun)).is_ok());

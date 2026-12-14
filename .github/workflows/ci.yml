@@ -530,15 +530,15 @@ jobs:
           sudo env "PATH=$PATH" "HOME=$HOME" cargo test -p tunnel-lattice --no-default-features --features macos --lib -- --ignored native_darwin_facade_tests:: --test-threads=1 2>&1 | tee "$log"
           grep -Eq '^test result: ok\. 1 passed;' "$log"
 
-      - name: Native Darwin async utun cancellation
+      - name: Native Darwin async utun cancellation and UDP
         if: ${{ !cancelled() && matrix.os == 'macos-latest' && matrix.features.name == 'default' }}
         timeout-minutes: 5
         shell: bash
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/native-darwin-async-utun.log"
-          sudo env "PATH=$PATH" "HOME=$HOME" cargo test -p tunnel-lattice-backend-darwin --features async --lib -- --ignored --exact provider::tests::real_utun_async_read_can_be_cancelled_and_rearmed --test-threads=1 2>&1 | tee "$log"
-          grep -Eq '^test result: ok\. 1 passed;' "$log"
+          sudo env "PATH=$PATH" "HOME=$HOME" cargo test -p tunnel-lattice-backend-darwin --features async --lib -- --ignored provider::tests::real_utun_async_ --test-threads=1 2>&1 | tee "$log"
+          grep -Eq '^test result: ok\. 2 passed;' "$log"
 
       # Every Linux TUN/TAP device the privileged tests create goes away
       # when its last handle drops (at the latest when the test process
