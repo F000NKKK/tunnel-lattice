@@ -166,7 +166,7 @@ mod native {
 
         #[cfg(test)]
         pub(super) fn peer_mac(&self) -> Result<MacAddress> {
-            observe::mac(self.name(End::Peer)?).map_err(map)
+            link_lattice_backend_darwin::mac_address(self.name(End::Peer)?).map_err(map)
         }
 
         #[cfg(test)]
