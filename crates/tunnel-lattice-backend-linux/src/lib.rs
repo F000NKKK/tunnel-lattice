@@ -5,12 +5,9 @@
 //! meant to implement the same `tunnel-lattice-platform` provider contracts
 //! as `tunnel-lattice-backend-tunrs`, selectable alongside it.
 //!
-//! **Status: in development.** This release contains the synchronous
-//! device core (opening TUN and TAP devices, packet I/O, observing and
-//! changing a device, persistence, and multi-queue) but does not export it
-//! yet: the crate has no public API, and no `tunnel-lattice` facade feature
-//! selects it. Use `tunnel-lattice-backend-tunrs` (the facade's default)
-//! until the backend is exported.
+//! **Status: in development.** The native device core is available directly
+//! from this backend crate; the facade does not yet select it. Async I/O
+//! uses the application-owned Async Lattice reactor.
 //!
 //! The whole crate is Linux-only: on every other target it compiles to an
 //! empty crate with no dependencies beyond the workspace crates, so a
@@ -50,7 +47,7 @@ use tunnel_lattice_platform::{
 use control::{LinkChange, LinkQuery, RouteSocket};
 use errno::{Class, Op};
 
-/// The native Linux backend (not exported yet).
+/// The native Linux backend.
 ///
 /// Stateless: every device opened through it is independent.
 ///
@@ -88,21 +85,39 @@ use errno::{Class, Op};
 ///
 /// `DeviceConfig::offload` is accepted and ignored: every queue uses plain
 /// framing, and no handle reports `Capability::SEGMENTATION_OFFLOAD`.
-#[derive(Debug, Default, Clone, Copy)]
-struct LinuxBackend;
+#[derive(Clone)]
+pub struct LinuxBackend {
+    #[cfg(feature = "async")]
+    reactor: async_lattice::native::Reactor,
+}
 
-impl LinuxBackend {
-    /// Creates the backend. It holds no state and opens nothing.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "exported by the facade integration step")
-    )]
-    const fn new() -> Self {
-        Self
+#[cfg(not(feature = "async"))]
+impl Default for LinuxBackend {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
-/// One open queue of a native TUN/TAP device (not exported yet).
+impl LinuxBackend {
+    /// Creates a synchronous backend. Opens nothing.
+    #[cfg(not(feature = "async"))]
+    pub const fn new() -> Self {
+        Self {}
+    }
+
+    /// Uses an application-owned Async Lattice reactor. Opens nothing.
+    #[cfg(feature = "async")]
+    pub fn with_reactor(reactor: async_lattice::native::Reactor) -> Self {
+        Self { reactor }
+    }
+
+    #[cfg(all(test, feature = "async"))]
+    fn new() -> Self {
+        Self::with_reactor(async_lattice::native::Reactor::new().unwrap())
+    }
+}
+
+/// One open queue of a native TUN/TAP device.
 ///
 /// # Packet I/O
 ///
@@ -135,9 +150,8 @@ impl LinuxBackend {
 /// namespace, they return `Error::NotFound`; packet I/O keeps using the
 /// queue descriptor and is unaffected by a move.
 #[derive(Debug)]
-struct LinuxDevice {
-    /// Per-queue registration with the process-wide runtime-independent
-    /// readiness driver. Dropped before the original descriptor.
+pub struct LinuxDevice {
+    /// Application-owned readiness reactor; never starts a driver thread.
     #[cfg(feature = "async")]
     reactor: reactor::Queue,
     /// The queue's `/dev/net/tun` descriptor, `O_NONBLOCK` from creation and
@@ -187,7 +201,7 @@ impl DeviceProvider for LinuxBackend {
 
         Ok(LinuxDevice {
             #[cfg(feature = "async")]
-            reactor: reactor::Queue::new(),
+            reactor: reactor::Queue::new(self.reactor.clone()),
             queue,
             kind: config.kind,
             index: link.index,
@@ -763,57 +777,66 @@ mod privileged_tests {
     }
 
     #[cfg(feature = "async")]
-    #[tokio::test]
+    #[test]
     #[ignore = "needs CAP_NET_ADMIN and the ip tool"]
-    async fn async_cancelled_receive_leaves_next_tun_packet_available() {
+    fn async_cancelled_receive_leaves_next_tun_packet_available() {
         let name = unique_name("ac");
         let _cleanup = Cleanup(name.clone());
         let device = open(DeviceConfig::new(DeviceKind::Tun).with_name(&name));
+        let reactor = device.reactor.driver();
         let mut buf = [0u8; 1500];
         assert!(
-            tokio::time::timeout(
-                Duration::from_millis(100),
-                tunnel_lattice_platform::AsyncPacketIo::recv(&device, &mut buf)
-            )
-            .await
-            .is_err()
+            reactor
+                .block_on_until(
+                    std::time::Instant::now() + Duration::from_millis(100),
+                    tunnel_lattice_platform::AsyncPacketIo::recv(&device, &mut buf),
+                )
+                .is_err()
         );
         let octet = 200 + u8::try_from(std::process::id() % 50).unwrap();
         let (socket, peer) = route_into(&name, octet);
         socket.send_to(&[0xAB; 100], peer).unwrap();
-        let received = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let len = tunnel_lattice_platform::AsyncPacketIo::recv(&device, &mut buf)
-                    .await
-                    .unwrap();
-                if len == 128 && buf[0] >> 4 == 4 {
-                    break len;
+        let received = reactor
+            .block_on_until(std::time::Instant::now() + Duration::from_secs(5), async {
+                loop {
+                    let len = tunnel_lattice_platform::AsyncPacketIo::recv(&device, &mut buf)
+                        .await
+                        .unwrap();
+                    if len == 128 && buf[0] >> 4 == 4 {
+                        break len;
+                    }
                 }
-            }
-        })
-        .await
-        .expect("packet not received after cancellation");
+            })
+            .expect("packet not received after cancellation");
         assert_eq!(received, 128);
     }
 
     #[cfg(feature = "async")]
-    #[tokio::test]
+    #[test]
     #[ignore = "needs CAP_NET_ADMIN and the ip tool"]
-    async fn async_pending_receive_wakes_when_tun_is_deleted() {
+    fn async_pending_receive_wakes_when_tun_is_deleted() {
         let name = unique_name("ad");
         let _cleanup = Cleanup(name.clone());
         let device = open(DeviceConfig::new(DeviceKind::Tun).with_name(&name));
+        let reactor = device.reactor.driver();
         let mut buf = [0u8; 1500];
-        let receive = tunnel_lattice_platform::AsyncPacketIo::recv(&device, &mut buf);
-        tokio::pin!(receive);
+        let mut receive = std::pin::pin!(tunnel_lattice_platform::AsyncPacketIo::recv(
+            &device, &mut buf
+        ));
         assert!(
-            tokio::time::timeout(Duration::from_millis(100), &mut receive)
-                .await
+            reactor
+                .block_on_until(
+                    std::time::Instant::now() + Duration::from_millis(100),
+                    receive.as_mut(),
+                )
                 .is_err()
         );
         ip(&["link", "delete", &name]);
-        let result = tokio::time::timeout(Duration::from_secs(5), &mut receive)
-            .await
+        let result = reactor
+            .block_on_until(
+                std::time::Instant::now() + Duration::from_secs(5),
+                receive.as_mut(),
+            )
             .expect("receive did not wake after device deletion");
         assert!(result.is_err_and(|error| error.is_disconnected()));
     }

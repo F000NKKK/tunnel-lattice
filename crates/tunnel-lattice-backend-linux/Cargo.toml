@@ -14,8 +14,8 @@ description = "Native Linux TUN/TAP backend for Tunnel Lattice, built directly o
 readme = "README.md"
 
 [features]
-# Runtime-independent native async packet I/O. Tokio below is test-only.
-async = ["tunnel-lattice-platform/async"]
+# Native packet readiness uses the application-owned Async Lattice reactor.
+async = ["tunnel-lattice-platform/async", "dep:async-lattice"]
 
 [dependencies]
 tunnel-lattice-core = { workspace = true }
@@ -33,12 +33,9 @@ tunnel-lattice-platform = { workspace = true, features = ["backend", "offload"] 
 # MSRV of all three is 1.77 or lower. No `rtnetlink` (async only) and no
 # `nix`.
 [target.'cfg(target_os = "linux")'.dependencies]
+async-lattice = { workspace = true, features = ["linux"], optional = true }
 libc = "0.2.189"
 netlink-packet-core = { version = "0.9.0", default-features = false }
 netlink-packet-route = { version = "0.34.0", default-features = false }
 netlink-sys = { version = "0.9.0", default-features = false }
 
-[dev-dependencies]
-async-io = "2.6"
-futures-lite = "2.6"
-tokio = { workspace = true, features = ["macros", "rt", "time"] }
