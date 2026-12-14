@@ -115,7 +115,10 @@ mod tests {
         });
         let result = queue
             .driver()
-            .block_on_until(Instant::now() + Duration::from_secs(2), queue.recv(device.as_fd(), &mut second))
+            .block_on_until(
+                Instant::now() + Duration::from_secs(2),
+                queue.recv(device.as_fd(), &mut second),
+            )
             .unwrap()
             .unwrap();
         writer.join().unwrap();
@@ -129,10 +132,13 @@ mod tests {
         peer.send(b"long").unwrap();
         let mut small = [0; 2];
         assert!(matches!(
-            queue.driver().block_on_until(
-                Instant::now() + Duration::from_secs(2),
-                queue.recv(device.as_fd(), &mut small)
-            ).unwrap(),
+            queue
+                .driver()
+                .block_on_until(
+                    Instant::now() + Duration::from_secs(2),
+                    queue.recv(device.as_fd(), &mut small)
+                )
+                .unwrap(),
             Err(Error::BufferTooSmall)
         ));
         let mut first = [0; 1];
@@ -142,10 +148,16 @@ mod tests {
             peer.send(b"a").unwrap();
             peer.send(b"b").unwrap();
         });
-        let (a, b) = queue.driver().block_on_until(
-            Instant::now() + Duration::from_secs(2),
-            async_lattice::join!(queue.recv(device.as_fd(), &mut first), queue.recv(device.as_fd(), &mut second)),
-        ).unwrap();
+        let (a, b) = queue
+            .driver()
+            .block_on_until(
+                Instant::now() + Duration::from_secs(2),
+                async_lattice::join!(
+                    queue.recv(device.as_fd(), &mut first),
+                    queue.recv(device.as_fd(), &mut second)
+                ),
+            )
+            .unwrap();
         writer.join().unwrap();
         assert_eq!((a.unwrap(), b.unwrap()), (1, 1));
         let mut got = [first[0], second[0]];
@@ -178,10 +190,14 @@ mod tests {
         }
         assert!(matches!(peer.recv(&mut buf), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
         assert_eq!(
-            queue.driver().block_on_until(
-                Instant::now() + Duration::from_secs(2),
-                queue.send(device.as_fd(), b"new"),
-            ).unwrap().unwrap(),
+            queue
+                .driver()
+                .block_on_until(
+                    Instant::now() + Duration::from_secs(2),
+                    queue.send(device.as_fd(), b"new"),
+                )
+                .unwrap()
+                .unwrap(),
             3
         );
         assert_eq!(peer.recv(&mut buf).unwrap(), 3);

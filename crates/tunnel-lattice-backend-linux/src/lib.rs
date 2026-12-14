@@ -364,7 +364,7 @@ impl MultiQueueProvider for LinuxDevice {
         tun::check_framing(flags)?;
         Ok(Self {
             #[cfg(feature = "async")]
-            reactor: reactor::Queue::new(),
+            reactor: self.reactor.clone(),
             queue,
             kind: self.kind,
             index: self.index,
@@ -458,7 +458,7 @@ mod tests {
     fn fake_device(kind: DeviceKind, flags: c_int) -> LinuxDevice {
         LinuxDevice {
             #[cfg(feature = "async")]
-            reactor: reactor::Queue::new(),
+            reactor: reactor::Queue::new(async_lattice::native::Reactor::new().unwrap()),
             queue: std::fs::File::open("/dev/null").unwrap().into(),
             kind,
             index: 7,
