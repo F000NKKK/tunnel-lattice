@@ -827,3 +827,14 @@ read across calls, including oversized/truncated capture errors. Async
 operations register duplicate descriptors with Async Lattice kqueue only
 when needed. No packet is removed and held across an await. Public TAP
 provider and paired-interface configuration remain pending.
+
+The private TAP owner binds the BPF descriptor to its peer and retains
+both feth identities. A paired MTU or admin-state operation observes both
+endpoints before changing either, and compensates an earlier change when
+the second fails. The original error is retained and compensation is best
+effort. Both names and indices are checked before each native operation;
+this cannot prevent an external name/index ABA race. BPF async receive
+uses a single FIFO admission permit so a read that drains a kernel buffer
+into user-space records cannot strand another reader on kqueue. The
+blocking API shares that permit when async is enabled. No public TAP
+capability is advertised until real packet and lifecycle tests pass.

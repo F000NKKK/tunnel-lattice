@@ -150,6 +150,14 @@ impl FethPair {
         self.peer.name()
     }
 
+    pub(crate) fn device_index(&self) -> u32 {
+        self.device.index.get()
+    }
+
+    pub(crate) fn peer_index(&self) -> u32 {
+        self.peer.index.get()
+    }
+
     pub(crate) fn create() -> io::Result<Self> {
         let control = Arc::new(control_socket()?);
         let device = Feth::create(Arc::clone(&control))?;

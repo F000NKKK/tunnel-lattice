@@ -556,8 +556,18 @@ jobs:
           sudo env "PATH=$PATH" "HOME=$HOME" cargo test -p tunnel-lattice --no-default-features --features linux --lib -- --ignored native_linux_facade_tests:: --test-threads=1 2>&1 | tee "$log"
           grep -Eq '^test result: ok\. 1 passed;' "$log"
 
+      - name: Native Darwin TAP paired control
+        if: ${{ !cancelled() && matrix.os == 'macos-latest' && matrix.features.name == 'default' }}
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/native-darwin-tap-control.log"
+          sudo env "PATH=$PATH" "HOME=$HOME" cargo test -p tunnel-lattice-backend-darwin --features async --lib -- --ignored --exact tap::tests::real_tap_pair_preserves_identity_and_mutates_both_endpoints --test-threads=1 2>&1 | tee "$log"
+          grep -Eq '^test result: ok\. 1 passed;' "$log"
+
       - name: Native Darwin BPF Ethernet round trip
-        if: matrix.os == 'macos-latest' && matrix.features.name == 'default'
+        if: ${{ !cancelled() && matrix.os == 'macos-latest' && matrix.features.name == 'default' }}
         shell: bash
         timeout-minutes: 5
         run: |

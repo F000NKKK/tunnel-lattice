@@ -15,6 +15,10 @@ mod bpf_io;
 mod feth;
 
 #[cfg(any(test, target_os = "macos"))]
+#[allow(dead_code)] // Private TAP control until provider integration.
+mod tap;
+
+#[cfg(any(test, target_os = "macos"))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod provider;
 

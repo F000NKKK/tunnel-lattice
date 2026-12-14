@@ -92,6 +92,8 @@ impl Pending {
 pub(crate) struct Bpf {
     fd: OwnedFd,
     pending: Mutex<Pending>,
+    #[cfg(feature = "async")]
+    readers: std::sync::Arc<async_lattice::runtime::semaphore::Semaphore>,
 }
 
 impl Bpf {
@@ -114,7 +116,10 @@ impl Bpf {
         let mut dlt = 0;
         ioctl_u32(fd.as_fd(), BIOCGDLT, &mut dlt)?;
         if dlt != 1 {
-            return Err(io::Error::new(io::ErrorKind::Unsupported, "BPF is not Ethernet"));
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "BPF is not Ethernet",
+            ));
         }
         ioctl_u32(fd.as_fd(), BIOCIMMEDIATE, &mut 1)?;
         ioctl_u32(fd.as_fd(), BIOCSHDRCMPLT, &mut 1)?;
@@ -126,7 +131,10 @@ impl Bpf {
         ioctl_u32(fd.as_fd(), BIOCGBLEN, &mut size)?;
         let size = size as usize;
         if !(65536..=MAX_BUFFER).contains(&size) {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid BPF buffer size"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid BPF buffer size",
+            ));
         }
         Ok(Self {
             fd,
@@ -135,6 +143,8 @@ impl Bpf {
                 start: 0,
                 end: 0,
             }),
+            #[cfg(feature = "async")]
+            readers: async_lattice::runtime::semaphore::Semaphore::new(1),
         })
     }
 
@@ -162,9 +172,9 @@ impl Bpf {
         }
         pending.start = 0;
         pending.end = n as usize;
-        pending.next(out).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "empty BPF read")
-        })?
+        pending
+            .next(out)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "empty BPF read"))?
     }
 
     pub(crate) fn try_send(&self, frame: &[u8]) -> io::Result<usize> {
@@ -172,13 +182,7 @@ impl Bpf {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         // SAFETY: frame remains readable for the complete native write.
-        let n = unsafe {
-            libc::write(
-                self.fd.as_raw_fd(),
-                frame.as_ptr().cast(),
-                frame.len(),
-            )
-        };
+        let n = unsafe { libc::write(self.fd.as_raw_fd(), frame.as_ptr().cast(), frame.len()) };
         if n < 0 {
             return Err(io::Error::last_os_error());
         }
@@ -186,6 +190,66 @@ impl Bpf {
             return Err(io::ErrorKind::WriteZero.into());
         }
         Ok(frame.len())
+    }
+
+    /// Blocking packet API over the same nonblocking descriptor. No fd
+    /// mode changes and no recursive driving of an application's reactor.
+    fn blocking(
+        &self,
+        events: libc::c_short,
+        mut op: impl FnMut() -> io::Result<usize>,
+    ) -> io::Result<usize> {
+        loop {
+            match op() {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                result => return result,
+            }
+            let mut poll = libc::pollfd {
+                fd: self.fd.as_raw_fd(),
+                events,
+                revents: 0,
+            };
+            // SAFETY: poll is a writable pollfd for the live owned fd.
+            if unsafe { libc::poll(&mut poll, 1, -1) } < 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn recv_blocking(&self, out: &mut [u8]) -> io::Result<usize> {
+        #[cfg(feature = "async")]
+        let _reader = loop {
+            use async_lattice::runtime::semaphore::TryAcquireError;
+            match self.readers.try_acquire() {
+                Ok(permit) => break permit,
+                Err(TryAcquireError::Closed) => return Err(io::ErrorKind::BrokenPipe.into()),
+                Err(TryAcquireError::NoPermits) => {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+        };
+        // In the sync-only build, multiple callers can poll the fd. Bound
+        // their wait so one reader's batched capture cannot strand another.
+        #[cfg(not(feature = "async"))]
+        loop {
+            match self.try_recv(out) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                result => return result,
+            }
+        }
+        #[cfg(feature = "async")]
+        self.blocking(libc::POLLIN, || self.try_recv(out))
+    }
+
+    pub(crate) fn send_blocking(&self, frame: &[u8]) -> io::Result<usize> {
+        self.blocking(libc::POLLOUT, || self.try_send(frame))
     }
 
     #[cfg(feature = "async")]
@@ -217,6 +281,14 @@ impl Bpf {
         reactor: &async_lattice::native::Reactor,
         out: &mut [u8],
     ) -> io::Result<usize> {
+        // One reader owns native readiness. A read may move multiple
+        // records to the user-space buffer, making the fd no longer ready;
+        // queued readers must inspect that buffer before parking on kqueue.
+        let _reader = self
+            .readers
+            .acquire()
+            .await
+            .map_err(io::Error::other)?;
         self.attempt(reactor, async_lattice::readiness::Interest::Read, || {
             self.try_recv(out)
         })
