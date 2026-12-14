@@ -1413,25 +1413,24 @@ mod batch_socket_tests {
     }
 }
 
-/// The `async-io` receive loop over a datagram socket standing in for an
+/// The portable async receive loop driven by Async Lattice over an
 /// offload-framed queue (one datagram per frame, like a tun read).
 #[cfg(all(test, target_os = "linux", feature = "async", not(feature = "tokio")))]
-mod async_io_tests {
+mod lattice_readiness_tests {
     use std::os::unix::net::UnixDatagram;
 
+    use crate::native_test_queue::TestQueue;
     use futures::FutureExt;
-    use futures::executor::block_on;
 
     use super::test_frames::{assert_segment, udp4_frame};
     use super::*;
 
-    /// A `tun-rs` async handle reading one end of a datagram pair, and the
-    /// other end to send frames with.
-    struct SocketQueue(async_io::Async<UnixDatagram>);
+    struct SocketQueue(TestQueue);
 
     impl AsyncReadQueue for SocketQueue {
         fn try_recv(&self, buf: &mut [u8]) -> io::Result<usize> {
-            self.0.get_ref().recv(buf)
+            use std::io::Read;
+            self.0.file().read(buf)
         }
 
         async fn readable(&self) -> io::Result<()> {
@@ -1440,14 +1439,14 @@ mod async_io_tests {
     }
 
     fn queue() -> (SocketQueue, UnixDatagram) {
-        let (ours, theirs) = UnixDatagram::pair().expect("create a datagram pair");
-        ours.set_nonblocking(true).expect("make it non-blocking");
-        let device = SocketQueue(async_io::Async::new(ours).expect("register the socket"));
-        (device, theirs)
+        let (queue, peer) = TestQueue::pair();
+        (SocketQueue(queue), peer)
     }
 
     fn recv(rx: &OffloadRx, device: &SocketQueue, out: &mut [u8]) -> Result<usize> {
-        block_on(rx.recv_async_io(HostOs::Linux, DeviceKind::Tun, device, out))
+        device
+            .0
+            .drive(rx.recv_async_io(HostOs::Linux, DeviceKind::Tun, device, out))
     }
 
     /// One frame read serves every segment, in order, and the remaining
@@ -1529,13 +1528,32 @@ mod async_io_tests {
     fn a_recv_on_an_empty_queue_is_woken_by_a_later_frame() {
         let (device, peer) = queue();
         let rx = OffloadRx::new();
+        let (ready_to_send, first_pending) = std::sync::mpsc::channel();
         let sender = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            first_pending
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .expect("receive must first wait for readiness");
             peer.send(&udp4_frame(100, 2, 40)).expect("send a frame");
             peer
         });
         let mut out = vec![0u8; 1500];
-        let n = recv(&rx, &device, &mut out).expect("segment 0");
+        let n = {
+            let mut receive =
+                std::pin::pin!(
+                    rx.recv_async_io(HostOs::Linux, DeviceKind::Tun, &device, &mut out,)
+                );
+            let mut notify = Some(ready_to_send);
+            device.0.drive(std::future::poll_fn(|cx| {
+                let polled = receive.as_mut().poll(cx);
+                if polled.is_pending()
+                    && let Some(notify) = notify.take()
+                {
+                    notify.send(()).expect("start the writer after Pending");
+                }
+                polled
+            }))
+        }
+        .expect("segment 0");
         assert_segment(&out[..n], 0, 100);
         let _peer = sender.join().expect("the sender thread");
         let n = recv(&rx, &device, &mut out).expect("segment 1");
@@ -1552,14 +1570,16 @@ mod async_io_tests {
         peer.send(&udp4_frame(200, 2, 50)).expect("send a frame");
         let mut bufs = vec![vec![0u8; 1500]; 8];
         let mut lens = [0; 8];
-        let n = block_on(rx.recv_batch_async_io(
-            HostOs::Linux,
-            DeviceKind::Tun,
-            &device,
-            &mut bufs.iter_mut().map(Vec::as_mut_slice).collect::<Vec<_>>(),
-            &mut lens,
-        ))
-        .expect("a batch");
+        let n = device
+            .0
+            .drive(rx.recv_batch_async_io(
+                HostOs::Linux,
+                DeviceKind::Tun,
+                &device,
+                &mut bufs.iter_mut().map(Vec::as_mut_slice).collect::<Vec<_>>(),
+                &mut lens,
+            ))
+            .expect("a batch");
         assert_eq!(n, 5);
         for (i, (k, len)) in [(0, 300), (1, 300), (2, 300), (0, 200), (1, 50)]
             .into_iter()

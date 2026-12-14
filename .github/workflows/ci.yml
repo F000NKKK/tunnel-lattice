@@ -115,6 +115,17 @@ jobs:
             exit 1
           fi
 
+      - name: Check synchronous tun-rs backend tests do not pull Tokio or async-io
+        if: matrix.features.name == 'default'
+        shell: bash
+        run: |
+          set -euo pipefail
+          deps=$(cargo tree -p tunnel-lattice-backend-tunrs --no-default-features -e normal,build,dev --prefix none)
+          if printf '%s\n' "$deps" | grep -E '^(tokio(-[^ ]*)?|async-io) v'; then
+            echo "Unexpected external runtime in synchronous backend tests"
+            exit 1
+          fi
+
       - name: cargo bench -p tunnel-lattice-async --no-run
         if: matrix.features.name == 'default'
         run: cargo bench -p tunnel-lattice-async --no-run

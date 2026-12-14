@@ -26,6 +26,8 @@ mod macos_tap;
 // Segmentation offload exists only on Linux TUN; its codec and engine come
 // from `tunnel-lattice-platform`'s `offload` feature, which this crate
 // enables only for Linux targets. This module is the Linux binding of them.
+#[cfg(all(test, target_os = "linux", feature = "async", not(feature = "tokio")))]
+mod native_test_queue;
 #[cfg(target_os = "linux")]
 mod offload_queue;
 mod open_contract;
@@ -1922,23 +1924,19 @@ mod recv_batch_tests {
     }
 
     /// A device over one end of a datagram pair, and the other end to send
-    /// packets with. Under `tokio` the caller has entered a runtime.
+    /// packets with. Async Lattice drives the readiness on this queue.
     #[cfg(all(feature = "async", not(feature = "tokio")))]
-    struct AsyncIoSocketDevice {
-        queue: async_io::Async<std::fs::File>,
+    struct LatticeSocketDevice {
+        queue: crate::native_test_queue::TestQueue,
         offload: Option<offload_queue::OffloadRx>,
         deferred: recv_contract::DeferredTooSmall,
     }
 
     #[cfg(all(feature = "async", not(feature = "tokio")))]
-    fn device(offload: bool) -> (AsyncIoSocketDevice, UnixDatagram) {
-        use std::os::fd::OwnedFd;
-        let (socket, peer) = UnixDatagram::pair().unwrap();
-        socket.set_nonblocking(true).unwrap();
-        let fd: OwnedFd = socket.into();
-        let queue = async_io::Async::new(std::fs::File::from(fd)).unwrap();
+    fn device(offload: bool) -> (LatticeSocketDevice, UnixDatagram) {
+        let (queue, peer) = crate::native_test_queue::TestQueue::pair();
         (
-            AsyncIoSocketDevice {
+            LatticeSocketDevice {
                 queue,
                 offload: offload.then(offload_queue::OffloadRx::new),
                 deferred: recv_contract::DeferredTooSmall::new(),
@@ -1948,10 +1946,10 @@ mod recv_batch_tests {
     }
 
     #[cfg(all(feature = "async", not(feature = "tokio")))]
-    impl offload_queue::AsyncReadQueue for AsyncIoSocketDevice {
+    impl offload_queue::AsyncReadQueue for LatticeSocketDevice {
         fn try_recv(&self, buf: &mut [u8]) -> std::io::Result<usize> {
             use std::io::Read;
-            self.queue.get_ref().read(buf)
+            self.queue.file().read(buf)
         }
         async fn readable(&self) -> std::io::Result<()> {
             self.queue.readable().await
@@ -1959,38 +1957,46 @@ mod recv_batch_tests {
     }
 
     #[cfg(all(feature = "async", not(feature = "tokio")))]
-    impl LinuxAsyncQueue for AsyncIoSocketDevice {
+    impl LinuxAsyncQueue for LatticeSocketDevice {
         fn try_recv_sentinel(&self, buf: &mut [u8]) -> std::io::Result<usize> {
             use std::io::{IoSliceMut, Read};
             let mut sentinel = [0u8; 1];
             self.queue
-                .get_ref()
+                .file()
                 .read_vectored(&mut [IoSliceMut::new(buf), IoSliceMut::new(&mut sentinel)])
         }
     }
 
     #[cfg(all(feature = "async", not(feature = "tokio")))]
-    impl recv_contract::AsyncRecvSource for AsyncIoSocketDevice {
+    impl recv_contract::AsyncRecvSource for LatticeSocketDevice {
         async fn recv_native(&self, buf: &mut [u8]) -> std::io::Result<usize> {
-            self.queue.read_with(|_| self.try_recv_sentinel(buf)).await
+            loop {
+                match self.try_recv_sentinel(buf) {
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        self.queue.readable().await?;
+                    }
+                    result => return result,
+                }
+            }
         }
     }
 
     #[cfg(all(feature = "async", not(feature = "tokio")))]
-    impl PacketIo for AsyncIoSocketDevice {
+    impl PacketIo for LatticeSocketDevice {
         fn recv(&self, buf: &mut [u8]) -> Result<usize> {
-            futures::executor::block_on(AsyncPacketIo::recv(self, buf))
+            self.queue.drive(AsyncPacketIo::recv(self, buf))
         }
         fn send(&self, _: &[u8]) -> Result<usize> {
             Err(Error::Unsupported)
         }
         fn recv_batch(&self, bufs: &mut [&mut [u8]], lens: &mut [usize]) -> Result<usize> {
-            futures::executor::block_on(AsyncPacketIo::recv_batch(self, bufs, lens))
+            self.queue
+                .drive(AsyncPacketIo::recv_batch(self, bufs, lens))
         }
     }
 
     #[cfg(all(feature = "async", not(feature = "tokio")))]
-    impl AsyncPacketIo for AsyncIoSocketDevice {
+    impl AsyncPacketIo for LatticeSocketDevice {
         async fn recv(&self, buf: &mut [u8]) -> Result<usize> {
             linux_asyncio_recv(
                 DeviceKind::Tun,
@@ -2159,6 +2165,11 @@ mod recv_batch_tests {
         }
     }
 
+    #[cfg(all(feature = "async", not(feature = "tokio")))]
+    type TestAsyncDevice = LatticeSocketDevice;
+    #[cfg(feature = "tokio")]
+    type TestAsyncDevice = TokioSocketDevice;
+
     /// `count` buffers of `len` bytes, and the packets a batch received.
     struct Bufs(Vec<Vec<u8>>);
 
@@ -2175,14 +2186,14 @@ mod recv_batch_tests {
         }
 
         #[cfg(feature = "async")]
-        fn batch_async(&mut self, device: &(impl AsyncPacketIo + Sync)) -> Result<Vec<Vec<u8>>> {
+        fn batch_async(&mut self, device: &TestAsyncDevice) -> Result<Vec<Vec<u8>>> {
             let mut lens = vec![0; self.0.len()];
             let mut slices: Vec<&mut [u8]> = self.0.iter_mut().map(Vec::as_mut_slice).collect();
             let call = AsyncPacketIo::recv_batch(device, &mut slices, &mut lens);
             #[cfg(feature = "tokio")]
             let n = tokio::runtime::Handle::current().block_on(call)?;
             #[cfg(not(feature = "tokio"))]
-            let n = futures::executor::block_on(call)?;
+            let n = device.queue.drive(call)?;
             Ok((0..n).map(|i| self.0[i][..lens[i]].to_vec()).collect())
         }
     }
