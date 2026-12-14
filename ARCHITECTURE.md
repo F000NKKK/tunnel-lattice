@@ -855,3 +855,8 @@ identity. TAP handles advertise MAC_MUTATION and share the model's
 MTU/MAC/admin patch ordering and compensation. Availability of the
 private getter on supported macOS versions must be verified by real
 privileged CI before this is a release claim.
+
+Native Linux Tunnel now delegates the namespace-bound rtnetlink socket and
+MAC attribute codec to `link-lattice-backend-linux`. Tunnel only translates
+native errors and retains device lifecycle, patch ordering and compensation.
+The canonical MAC type and native operation tests belong to Link Lattice.

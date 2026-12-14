@@ -26,15 +26,8 @@ tunnel-lattice-platform = { workspace = true, features = ["backend", "offload"] 
 # "linux")]`, so on Windows and macOS this crate compiles empty and pulls in
 # nothing beyond the workspace crates above (net-lattice's pattern).
 #
-# The netlink crates are the versions `rtnetlink 0.23.0` (net-lattice)
-# resolves, so the Lattice graphs stay aligned. They are used synchronously
-# through a blocking socket: `default-features = false` keeps tokio, mio and
-# smol out of the graph (netlink-sys's socket integrations are all opt-in).
-# MSRV of all three is 1.77 or lower. No `rtnetlink` (async only) and no
-# `nix`.
+# Native link control is implemented in Link Lattice, not duplicated here.
 [target.'cfg(target_os = "linux")'.dependencies]
+link-lattice-backend-linux.workspace = true
 async-lattice = { workspace = true, features = ["linux"], optional = true }
 libc = "0.2.189"
-netlink-packet-core = { version = "0.9.0", default-features = false }
-netlink-packet-route = { version = "0.34.0", default-features = false }
-netlink-sys = { version = "0.9.0", default-features = false }

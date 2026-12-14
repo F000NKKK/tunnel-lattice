@@ -40,7 +40,7 @@ use tunnel_lattice_model::backend::{
     ApplyTarget, HostOs, admin_from_if_flags, apply_patch, precheck_open,
 };
 use tunnel_lattice_model::{
-    Device, DeviceConfig, DeviceConfigPatch, DeviceId, DeviceKind, MacAddress,
+    Device, DeviceConfig, DeviceConfigPatch, DeviceId, DeviceKind,
 };
 use tunnel_lattice_platform::{
     Capability, CapabilityProvider, DeviceMutator, DeviceObserver, DeviceProvider,
@@ -48,6 +48,8 @@ use tunnel_lattice_platform::{
 };
 
 use control::{LinkChange, LinkQuery, RouteSocket};
+#[cfg(test)]
+use tunnel_lattice_model::MacAddress;
 use errno::{Class, Op};
 
 /// The native Linux backend.
@@ -195,9 +197,9 @@ impl DeviceProvider for LinuxBackend {
             control.set_link(link.index, LinkChange::Mtu(mtu))?;
         }
         if let Some(mac) = config.mac {
-            control.set_link(link.index, LinkChange::Mac(mac.octets()))?;
+            control.set_link(link.index, LinkChange::Mac(mac))?;
             let actual = control.get_link(LinkQuery::Index(link.index))?.mac;
-            if actual != Some(mac.octets()) {
+            if actual != Some(mac) {
                 return Err(Error::Unsupported);
             }
         }
@@ -305,7 +307,7 @@ impl DeviceObserver for LinuxDevice {
             admin_from_if_flags(link.flags),
         );
         Ok(match (self.kind, link.mac) {
-            (DeviceKind::Tap, Some(mac)) => device.with_mac(MacAddress::new(mac)),
+            (DeviceKind::Tap, Some(mac)) => device.with_mac(mac),
             _ => device,
         })
     }

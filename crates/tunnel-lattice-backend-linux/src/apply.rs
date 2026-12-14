@@ -45,13 +45,12 @@ impl ApplySteps for LinkSteps<'_> {
         self.socket
             .get_link(LinkQuery::Index(self.index))?
             .mac
-            .map(MacAddress::new)
             .ok_or_else(errno::malformed)
     }
 
     fn set_mac(&mut self, mac: MacAddress) -> Result<()> {
         self.socket
-            .set_link(self.index, LinkChange::Mac(mac.octets()))
+            .set_link(self.index, LinkChange::Mac(mac))
     }
 
     fn set_up(&mut self, up: bool) -> Result<()> {

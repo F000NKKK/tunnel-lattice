@@ -17,8 +17,9 @@ keywords = ["cross-platform","rust","networking","tunnel","tun"]
 # net-lattice's workspace-dependency pattern (see ARCHITECTURE.md's API
 # Stability Rules for why each crate's version is independent).
 [workspace.dependencies]
-link-lattice-model = { git = "https://github.com/F000NKKK/link-lattice", rev = "b8602710d38a0a44aeba1fb3e3ed9c6c6167dfa2", version = "0.1.0" }
-link-lattice-backend-darwin = { git = "https://github.com/F000NKKK/link-lattice", rev = "b8602710d38a0a44aeba1fb3e3ed9c6c6167dfa2", version = "0.1.0" }
+link-lattice-backend-linux = { git = "https://github.com/F000NKKK/link-lattice", rev = "b1eec0b007336684676582ac9c47bb349629cf12", version = "0.1.0" }
+link-lattice-model = { git = "https://github.com/F000NKKK/link-lattice", rev = "b1eec0b007336684676582ac9c47bb349629cf12", version = "0.1.0" }
+link-lattice-backend-darwin = { git = "https://github.com/F000NKKK/link-lattice", rev = "b1eec0b007336684676582ac9c47bb349629cf12", version = "0.1.0" }
 # Temporary exact revision until the shared waker API is published.
 async-lattice = { git = "https://github.com/F000NKKK/async-lattice", rev = "2f34e00f7d6f71b65dc39f36cfaba5f54efcbcf5", version = "0.1.0" }
 tunnel-lattice-core = { path = "crates/tunnel-lattice-core", version = "0.7.0" }
