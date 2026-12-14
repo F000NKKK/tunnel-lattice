@@ -550,7 +550,9 @@ impl tunnel_lattice_platform::DeviceProvider for WindowsBackend {
             0 => return Err(Error::AlreadyExists),
             87 | 2 | 1168 => {}
             code => {
-                return Err(Error::Platform(tunnel_lattice_core::PlatformErrorCode::Windows(code)));
+                return Err(Error::Platform(
+                    tunnel_lattice_core::PlatformErrorCode::Windows(code),
+                ));
             }
         }
         let adapter = Adapter::create(self.api.clone(), &name, "Lattice")
