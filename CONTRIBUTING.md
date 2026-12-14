@@ -112,6 +112,12 @@ platforms in each feature set and uploads the JSON and Markdown results;
 as with the forwarder, published numbers must come from such a recorded
 run.
 
+On Windows, privileged CI runs the exact named TUN/TAP test in its own
+process before the rest of the tun-rs suite. A failure remains a failure;
+the runner captures PnP and SetupAPI state immediately, then still runs the
+other tests. The native Wintun checks are independent of this legacy TAP
+diagnostic.
+
 ## Reporting Issues
 
 Please use the issue templates under `.github/ISSUE_TEMPLATE/` when filing

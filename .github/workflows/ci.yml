@@ -297,7 +297,8 @@ jobs:
       - name: bash -n and shellcheck scripts/bench-forward.sh
         run: |
           bash -n scripts/bench-forward.sh
-          shellcheck scripts/bench-forward.sh
+          bash -n scripts/check-windows-tunrs-real.sh
+          shellcheck scripts/bench-forward.sh scripts/check-windows-tunrs-real.sh
 
   privileged:
     name: privileged (${{ matrix.os }}, ${{ matrix.features.name }})
@@ -612,9 +613,10 @@ jobs:
       # and the TAP driver is staged. The Windows TAP tests (`windows_tap_`)
       # serialize themselves on a test-local mutex, so the default parallel
       # test threads are safe.
-      - name: cargo test -p tunnel-lattice-backend-tunrs -- --ignored (Windows)
+      - name: Named TUN/TAP and remaining tun-rs privileged tests (Windows)
         if: matrix.os == 'windows-latest'
-        run: cargo test -p tunnel-lattice-backend-tunrs ${{ matrix.features.flags }} -- --ignored --skip windows_missing_driver_ --nocapture
+        shell: bash
+        run: bash scripts/check-windows-tunrs-real.sh ${{ matrix.features.flags }}
 
       # Runs after "Download wintun.dll" and after staging the TAP driver:
       # these open TUN and TAP devices, and the capability tests expect
