@@ -146,6 +146,56 @@ pub(crate) fn set_up(name: &str, up: bool) -> io::Result<()> {
     Ok(())
 }
 
+/// Reads the six-byte link address via XNU's SIOCGIFLLADDR (sockio_private.h).
+/// The kernel returns the address length, not sizeof(sockaddr), in sa_len.
+#[cfg(target_os = "macos")]
+pub(crate) fn mac(name: &str) -> io::Result<tunnel_lattice_model::MacAddress> {
+    const SIOCGIFLLADDR: libc::c_ulong = 0xc020_699e;
+    let name = checked_name(name)?;
+    let socket = control_socket()?;
+    let mut req = request(&name);
+    // SAFETY: socket is open and the named ifreq is writable.
+    if unsafe { libc::ioctl(socket.as_raw_fd(), SIOCGIFLLADDR, &mut req) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: SIOCGIFLLADDR initialized the address member.
+    let address = unsafe { req.ifr_ifru.ifru_addr };
+    if address.sa_len != 6 || i32::from(address.sa_family) != libc::AF_LINK {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not a six-byte link address",
+        ));
+    }
+    let mut bytes = [0; 6];
+    for (dst, src) in bytes.iter_mut().zip(address.sa_data) {
+        *dst = src as u8;
+    }
+    Ok(tunnel_lattice_model::MacAddress::new(bytes))
+}
+
+/// Sets only the named Ethernet endpoint's link address.
+#[cfg(target_os = "macos")]
+pub(crate) fn set_mac(name: &str, mac: tunnel_lattice_model::MacAddress) -> io::Result<()> {
+    const SIOCSIFLLADDR: libc::c_ulong = 0x8020_693c;
+    let name = checked_name(name)?;
+    let socket = control_socket()?;
+    let mut req = request(&name);
+    let mut address = libc::sockaddr {
+        sa_len: 6,
+        sa_family: libc::AF_LINK as libc::sa_family_t,
+        sa_data: [0; 14],
+    };
+    for (dst, src) in address.sa_data.iter_mut().zip(mac.octets()) {
+        *dst = src as libc::c_char;
+    }
+    req.ifr_ifru.ifru_addr = address;
+    // SAFETY: the live ifreq contains a named AF_LINK address.
+    if unsafe { libc::ioctl(socket.as_raw_fd(), SIOCSIFLLADDR, &req) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

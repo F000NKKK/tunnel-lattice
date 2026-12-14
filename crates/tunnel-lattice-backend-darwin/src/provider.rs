@@ -18,11 +18,10 @@ use tunnel_lattice_platform::{
 #[cfg(target_os = "macos")]
 use crate::{tap::Tap, utun::Utun};
 
-/// Validate without a native call. Only automatically named devices
-/// are supported; MAC mutation is not yet available.
+/// Validate without a native call. Only automatically named devices are supported.
 fn check_config(config: &DeviceConfig) -> Result<()> {
     precheck_open(HostOs::Macos, config)?;
-    if config.name.is_some() || config.mac.is_some() {
+    if config.name.is_some() {
         return Err(Error::Unsupported);
     }
     // Both are optional capability requests and are ignored off Linux.
@@ -186,6 +185,9 @@ impl DeviceProvider for DarwinBackend {
                     .map(|mtu| u16::try_from(mtu).map_err(|_| Error::InvalidState))
                     .transpose()?;
                 let tap = Tap::open(mtu)?;
+                if let Some(mac) = config.mac {
+                    tap.set_mac(mac)?;
+                }
                 let id = tap.id();
                 (NativeDevice::Tap(tap), id)
             }
@@ -222,7 +224,10 @@ impl CapabilityProvider for DarwinBackend {
 #[cfg(target_os = "macos")]
 impl CapabilityProvider for DarwinDevice {
     fn capabilities(&self) -> Capability {
-        let capabilities = Capability::DEVICE_MUTATION;
+        let mut capabilities = Capability::DEVICE_MUTATION;
+        if matches!(&self.native, NativeDevice::Tap(_)) {
+            capabilities |= Capability::MAC_MUTATION;
+        }
         #[cfg(feature = "async")]
         let capabilities = capabilities | Capability::NATIVE_ASYNC;
         capabilities
@@ -293,7 +298,8 @@ impl DeviceObserver for DarwinDevice {
                     DeviceKind::Tap,
                     mtu,
                     admin,
-                ))
+                )
+                .with_mac(tap.mac()?))
             }
         }
     }
@@ -362,7 +368,7 @@ impl DeviceMutator for DarwinDevice {
                 ApplyTarget {
                     id: self.id,
                     kind: DeviceKind::Tap,
-                    mac_mutation: false,
+                    mac_mutation: true,
                 },
                 &patch,
             ),
@@ -385,11 +391,11 @@ impl ApplySteps for TapSteps<'_> {
     }
 
     fn mac(&mut self) -> Result<tunnel_lattice_model::MacAddress> {
-        Err(Error::Unsupported)
+        self.0.mac()
     }
 
-    fn set_mac(&mut self, _: tunnel_lattice_model::MacAddress) -> Result<()> {
-        Err(Error::Unsupported)
+    fn set_mac(&mut self, mac: tunnel_lattice_model::MacAddress) -> Result<()> {
+        self.0.set_mac(mac)
     }
 
     fn set_up(&mut self, up: bool) -> Result<()> {

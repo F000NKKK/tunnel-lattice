@@ -37,7 +37,7 @@ mod native {
     use super::*;
     use std::{io, sync::Mutex};
     use tunnel_lattice_core::{Error, PlatformErrorCode};
-    use tunnel_lattice_model::{AdminState, DeviceId};
+    use tunnel_lattice_model::{AdminState, DeviceId, MacAddress};
 
     use crate::{bpf_io::Bpf, feth::FethPair, observe};
 
@@ -106,6 +106,27 @@ mod native {
             Ok((name.into(), mtu, admin))
         }
 
+        pub(crate) fn mac(&self) -> Result<MacAddress> {
+            let _guard = self
+                .control
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let name = self.name(End::Device)?;
+            let mac = observe::mac(name).map_err(map)?;
+            self.name(End::Device)?;
+            Ok(mac)
+        }
+
+        pub(crate) fn set_mac(&self, mac: MacAddress) -> Result<()> {
+            let _guard = self
+                .control
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let name = self.name(End::Device)?;
+            self.name(End::Peer)?;
+            observe::set_mac(name, mac).map_err(map)
+        }
+
         pub(crate) fn set_mtu(&self, mtu: u16) -> Result<()> {
             if mtu == 0 {
                 return Err(Error::InvalidState);
@@ -141,6 +162,11 @@ mod native {
                 },
                 |end, up| observe::set_up(self.name(end)?, up).map_err(map),
             )
+        }
+
+        #[cfg(test)]
+        pub(super) fn peer_mac(&self) -> Result<MacAddress> {
+            observe::mac(self.name(End::Peer)?).map_err(map)
         }
 
         #[cfg(test)]
@@ -220,6 +246,11 @@ mod tests {
 
         let tap = Tap::open(Some(1400)).unwrap();
         let id = tap.id();
+        let peer_mac = tap.peer_mac().unwrap();
+        let mac = tunnel_lattice_model::MacAddress::new([2, 0x4c, 0x41, 0x54, 0, 1]);
+        tap.set_mac(mac).unwrap();
+        assert_eq!(tap.mac().unwrap(), mac);
+        assert_eq!(tap.peer_mac().unwrap(), peer_mac);
         let (name, mtu, admin) = tap.snapshot().unwrap();
         assert_eq!((mtu, admin), (1400, AdminState::Up));
         assert_eq!(tap.peer_state().unwrap(), (1400, AdminState::Up));

@@ -846,3 +846,11 @@ creation. MAC observation and mutation, explicitly requested names and
 hardware multiqueue remain unsupported by this native profile. The
 privileged facade suite must execute both device kinds. SDK remains pinned
 to the previously verified TUN-only revision pending validation.
+
+Native Darwin TAP MAC observation uses the XNU link-address getter
+(SIOCGIFLLADDR, a private-header ioctl), and mutation uses SIOCSIFLLADDR.
+Only the public device endpoint changes MAC; its peer retains its own
+identity. TAP handles advertise MAC_MUTATION and share the model's
+MTU/MAC/admin patch ordering and compensation. Availability of the
+private getter on supported macOS versions must be verified by real
+privileged CI before this is a release claim.

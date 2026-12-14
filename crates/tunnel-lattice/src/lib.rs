@@ -1818,8 +1818,9 @@ mod native_darwin_facade_tests {
     fn native_facade_opens_tap_and_mutates_paired_interface() {
         let reactor = tunnel_lattice_backend_darwin::Reactor::new().unwrap();
         let tunnel = Tunnel::with_reactor(reactor);
+        let mac = MacAddress::new([2, 0x4c, 0x41, 0x54, 0, 2]);
         let device = tunnel
-            .open(DeviceConfig::new(DeviceKind::Tap).with_mtu(1400))
+            .open(DeviceConfig::new(DeviceKind::Tap).with_mtu(1400).with_mac(mac))
             .unwrap();
         let before = device.snapshot().unwrap();
         assert_eq!(before.kind, DeviceKind::Tap);
@@ -1827,7 +1828,8 @@ mod native_darwin_facade_tests {
         assert_eq!(before.mtu, 1400);
         assert_eq!(before.recv_buffer_len(), 1418);
         assert!(device.capabilities().contains(Capability::NATIVE_ASYNC));
-        assert!(!device.capabilities().contains(Capability::MAC_MUTATION));
+        assert!(device.capabilities().contains(Capability::MAC_MUTATION));
+        assert_eq!(before.mac, Some(mac));
         drop(device.packet_stream(before.recv_buffer_len()).unwrap());
         device
             .apply(DeviceConfigPatch::new(before.id, None, Some(1300)).unwrap())
@@ -1835,6 +1837,7 @@ mod native_darwin_facade_tests {
         let after = device.snapshot().unwrap();
         assert_eq!(after.id, before.id);
         assert_eq!(after.mtu, 1300);
+        assert_eq!(after.mac, Some(mac));
     }
 }
 
