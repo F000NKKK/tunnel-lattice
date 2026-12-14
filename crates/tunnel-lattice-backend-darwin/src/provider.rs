@@ -542,7 +542,7 @@ mod tests {
     #[cfg(all(target_os = "macos", feature = "async"))]
     #[test]
     #[ignore = "configures a disposable utun and requires macOS administrator privileges"]
-    fn real_utun_async_receives_kernel_udp() {
+    fn real_utun_async_round_trips_kernel_udp() {
         use std::{
             ffi::CString,
             net::{Ipv4Addr, UdpSocket},
@@ -603,6 +603,10 @@ mod tests {
         let source_port = socket.local_addr().unwrap().port();
         let destination_port = 39091_u16;
         let payload = b"lattice-native-utun";
+        let reply_payload = b"Lattice-native-utun";
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
         assert_eq!(
             socket.send_to(payload, (remote, destination_port)).unwrap(),
             payload.len()
@@ -614,7 +618,7 @@ mod tests {
                 // Ignore link setup traffic, but never accept another flow.
                 for _ in 0..32 {
                     let len = AsyncPacketIo::recv(&device, &mut packet).await.unwrap();
-                    let packet = &packet[..len];
+                    let packet = &mut packet[..len];
                     if packet.len() < 28
                         || packet[0] >> 4 != 4
                         || packet[9] != 17
@@ -626,7 +630,7 @@ mod tests {
                     let ip_header_len = usize::from(packet[0] & 15) * 4;
                     assert!(ip_header_len >= 20);
                     assert_eq!(usize::from(u16::from_be_bytes([packet[2], packet[3]])), len);
-                    let udp = &packet[ip_header_len..];
+                    let (ip, udp) = packet.split_at_mut(ip_header_len);
                     assert!(udp.len() >= 8);
                     if u16::from_be_bytes([udp[0], udp[1]]) != source_port
                         || u16::from_be_bytes([udp[2], udp[3]]) != destination_port
@@ -635,11 +639,52 @@ mod tests {
                     }
                     assert_eq!(usize::from(u16::from_be_bytes([udp[4], udp[5]])), udp.len());
                     assert_eq!(&udp[8..], payload);
+
+                    // Inject the matching peer response on this same device.
+                    // A zero UDP checksum is valid for this IPv4 test; the
+                    // IPv4 header checksum itself must be recomputed.
+                    ip[12..16].copy_from_slice(&remote.octets());
+                    ip[16..20].copy_from_slice(&local.octets());
+                    ip[10..12].fill(0);
+                    let checksum = ipv4_checksum(ip);
+                    ip[10..12].copy_from_slice(&checksum.to_be_bytes());
+                    udp[0..2].copy_from_slice(&destination_port.to_be_bytes());
+                    udp[2..4].copy_from_slice(&source_port.to_be_bytes());
+                    udp[6..8].fill(0);
+                    udp[8..].copy_from_slice(reply_payload);
+                    assert_eq!(AsyncPacketIo::send(&device, packet).await.unwrap(), len);
                     return;
                 }
                 panic!("disposable utun did not receive the expected kernel UDP packet");
             })
             .unwrap();
+        let mut reply = [0; 128];
+        let (len, peer) = socket.recv_from(&mut reply).unwrap();
+        assert_eq!(peer, (remote, destination_port).into());
+        assert_eq!(&reply[..len], reply_payload);
+    }
+
+    fn ipv4_checksum(header: &[u8]) -> u16 {
+        let (words, remainder) = header.as_chunks::<2>();
+        assert!(remainder.is_empty());
+        let mut sum = words
+            .iter()
+            .map(|&word| u32::from(u16::from_be_bytes(word)))
+            .sum::<u32>();
+        while sum >> 16 != 0 {
+            sum = (sum & 0xffff) + (sum >> 16);
+        }
+        !(sum as u16)
+    }
+
+    #[test]
+    fn test_ipv4_reply_checksum_matches_reference_header() {
+        let mut header = [
+            0x45, 0, 0, 28, 0x12, 0x34, 0, 0, 64, 17, 0, 0, 198, 51, 100, 2, 198, 51, 100, 1,
+        ];
+        assert_eq!(ipv4_checksum(&header), 0x1433);
+        header[10..12].copy_from_slice(&[0x14, 0x33]);
+        assert_eq!(ipv4_checksum(&header), 0);
     }
 
     #[test]
