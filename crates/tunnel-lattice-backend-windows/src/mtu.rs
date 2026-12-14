@@ -120,9 +120,7 @@ mod native {
 }
 
 #[cfg(windows)]
-pub(crate) fn read(
-    luid: windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH,
-) -> Result<Pair> {
+pub(crate) fn read(luid: windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH) -> Result<Pair> {
     read_pair(&mut native::Interface(luid))
 }
 
@@ -204,18 +202,27 @@ mod tests {
     fn failed_second_write_reverts_first_and_preserves_original_error() {
         let mut fake = Fake::new();
         fake.fail_v6_write = true;
-        assert!(matches!(set_pair(&mut fake, 1400), Err(Error::PermissionDenied)));
+        assert!(matches!(
+            set_pair(&mut fake, 1400),
+            Err(Error::PermissionDenied)
+        ));
         assert_eq!(fake.values, Pair { v4: 1500, v6: 1450 });
         assert_eq!(fake.calls.last(), Some(&(Family::V4, Some(1500))));
         fake.fail_revert = true;
-        assert!(matches!(set_pair(&mut fake, 1400), Err(Error::PermissionDenied)));
+        assert!(matches!(
+            set_pair(&mut fake, 1400),
+            Err(Error::PermissionDenied)
+        ));
         assert_eq!(fake.values.v4, 1400);
     }
 
     #[test]
     fn invalid_or_unobservable_configuration_does_not_mutate() {
         let mut fake = Fake::new();
-        assert!(matches!(set_pair(&mut fake, 1279), Err(Error::InvalidState)));
+        assert!(matches!(
+            set_pair(&mut fake, 1279),
+            Err(Error::InvalidState)
+        ));
         assert!(fake.calls.is_empty());
         fake.fail_v6_read = true;
         assert!(matches!(set_pair(&mut fake, 1400), Err(Error::NotFound)));
@@ -226,10 +233,17 @@ mod tests {
     fn unchanged_family_is_not_written_or_compensated() {
         let mut fake = Fake::new();
         fake.fail_v6_write = true;
-        assert!(matches!(set_pair(&mut fake, 1500), Err(Error::PermissionDenied)));
+        assert!(matches!(
+            set_pair(&mut fake, 1500),
+            Err(Error::PermissionDenied)
+        ));
         assert_eq!(
             fake.calls,
-            [(Family::V4, None), (Family::V6, None), (Family::V6, Some(1500))]
+            [
+                (Family::V4, None),
+                (Family::V6, None),
+                (Family::V6, Some(1500))
+            ]
         );
     }
 }
