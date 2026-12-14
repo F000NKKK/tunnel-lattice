@@ -1,5 +1,5 @@
-//! Privileged Windows CI: prove that a UDP socket reaches the native Wintun
-//! receive ring without any dependency on tun-rs or an external endpoint.
+//! Privileged Windows CI: round-trip UDP through both native Wintun rings
+//! without tun-rs or an external endpoint.
 
 use super::{Adapter, Api, Session};
 use std::{
@@ -133,9 +133,49 @@ fn received_udp(frame: &[u8], local_port: u16, payload: &[u8]) -> bool {
         && &udp[8..] == payload
 }
 
+// Only called for a checked IPv4/UDP probe, not an arbitrary ring packet.
+fn reply_to_probe(frame: &mut [u8]) {
+    let header = usize::from(frame[0] & 15) * 4;
+    frame[12..20].rotate_left(4);
+    frame[header..header + 4].rotate_left(2);
+    frame[10..12].fill(0);
+    let sum = frame[..header]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u32::from(u16::from_be_bytes(*pair)))
+        .sum::<u32>();
+    let sum = (sum & 0xffff) + (sum >> 16);
+    let checksum = !(((sum & 0xffff) + (sum >> 16)) as u16);
+    frame[10..12].copy_from_slice(&checksum.to_be_bytes());
+    // UDP checksum zero is permitted for IPv4.
+    frame[header + 6..header + 8].fill(0);
+    // Make the returned payload distinguishable from the outgoing one.
+    frame[header + 8] = b'R';
+}
+
+#[test]
+fn reconstructed_ipv4_reply_swaps_endpoints_and_repairs_checksum() {
+    let mut packet: [u8; 31] = [
+        0x45, 0, 0, 31, 0, 0, 0x40, 0, 64, 17, 0, 0, 198, 51, 100, 1, 198, 51, 100, 2, 0xc3, 0x50,
+        0xba, 0xaf, 0, 11, 0x12, 0x34, b'W', b'i', b'n',
+    ];
+    reply_to_probe(&mut packet);
+    assert_eq!(&packet[12..20], &[198, 51, 100, 2, 198, 51, 100, 1]);
+    assert_eq!(&packet[20..24], &[0xba, 0xaf, 0xc3, 0x50]);
+    assert_eq!(&packet[24..], b"\0\x0b\0\0Rin");
+    let sum: u32 = packet[..20]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u32::from(u16::from_be_bytes(*pair)))
+        .sum();
+    assert_eq!((sum >> 16) + (sum & 0xffff), 0xffff);
+}
+
 #[test]
 #[ignore = "requires Wintun 0.14.1 DLL and Windows administrator privileges"]
-fn real_udp_datagram_reaches_native_wintun_read_ring() {
+fn real_udp_datagram_round_trips_through_native_wintun() {
     let path = std::env::var_os("WINTUN_TEST_DLL").expect("absolute path to trusted CI DLL");
     // SAFETY: CI explicitly downloads the pinned official Wintun DLL.
     let api = unsafe { Api::load(Path::new(&path)) }.unwrap();
@@ -146,19 +186,18 @@ fn real_udp_datagram_reaches_native_wintun_read_ring() {
     let index = address.ready_index();
     let socket = UdpSocket::bind(SocketAddrV4::new(LOCAL, 0)).unwrap();
     restrict_to_adapter(&socket, index).unwrap();
+    socket.connect(SocketAddrV4::new(PEER, PORT)).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
     let local_port = socket.local_addr().unwrap().port();
     let payload = format!("Wintun native UDP proof {}", std::process::id());
-    assert_eq!(
-        socket
-            .send_to(payload.as_bytes(), SocketAddrV4::new(PEER, PORT))
-            .unwrap(),
-        payload.len()
-    );
+    assert_eq!(socket.send(payload.as_bytes()).unwrap(), payload.len());
 
     let reactor = async_lattice::native::Reactor::new().unwrap();
     let mut frame = vec![0; u16::MAX as usize];
     let cutoff = Instant::now() + Duration::from_secs(5);
-    loop {
+    let ip_len = loop {
         assert!(
             Instant::now() < cutoff,
             "no matching UDP datagram in Wintun ring"
@@ -168,7 +207,17 @@ fn real_udp_datagram_reaches_native_wintun_read_ring() {
             .expect("wait for a packet on the test-only Wintun adapter")
             .unwrap();
         if received_udp(&frame[..len], local_port, payload.as_bytes()) {
-            break;
+            break usize::from(u16::from_be_bytes([frame[2], frame[3]]));
         }
-    }
+    };
+
+    reply_to_probe(&mut frame[..ip_len]);
+    assert_eq!(session.try_send(&frame[..ip_len]).unwrap(), ip_len);
+    let mut returned = [0; 128];
+    let len = socket
+        .recv(&mut returned)
+        .expect("UDP socket receives the injected Wintun reply");
+    let mut expected = payload.into_bytes();
+    expected[0] = b'R';
+    assert_eq!(&returned[..len], expected);
 }
