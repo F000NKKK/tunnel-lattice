@@ -492,7 +492,8 @@ impl WindowsBackend {
             return Err(tunnel_lattice_core::Error::InvalidState);
         }
         // SAFETY: the public caller accepts the complete DLL trust contract.
-        let api = unsafe { Api::load(dll) }.map_err(|_| tunnel_lattice_core::Error::DriverUnavailable)?;
+        let api = unsafe { Api::load(dll) }
+            .map_err(|_| tunnel_lattice_core::Error::DriverUnavailable)?;
         Ok(Self { api, reactor })
     }
 }
@@ -537,7 +538,21 @@ impl tunnel_lattice_platform::DeviceProvider for WindowsBackend {
                 NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             )
         });
-        wide_name(&name).map_err(crate::observe::io_error)?;
+        let wide = wide_name(&name).map_err(crate::observe::io_error)?;
+        // Best-effort preflight, not an atomic reservation. Reject a name
+        // already used by any network interface, not only Wintun.
+        use windows_sys::Win32::NetworkManagement::IpHelper::ConvertInterfaceAliasToLuid;
+        // SAFETY: NET_LUID_LH is an integer union.
+        let mut existing: NET_LUID_LH = unsafe { std::mem::zeroed() };
+        // SAFETY: wide is NUL terminated and existing is writable.
+        let status = unsafe { ConvertInterfaceAliasToLuid(wide.as_ptr(), &mut existing) };
+        match status {
+            0 => return Err(Error::AlreadyExists),
+            87 | 2 | 1168 => {}
+            code => {
+                return Err(Error::Platform(tunnel_lattice_core::PlatformErrorCode::Windows(code)));
+            }
+        }
         let adapter = Adapter::create(self.api.clone(), &name, "Lattice")
             .map_err(crate::observe::io_error)?;
         let observed = adapter.snapshot()?;
@@ -685,18 +700,36 @@ impl tunnel_lattice_platform::PacketIo for WindowsDevice {
             }
             std::thread::sleep(Duration::from_millis(1));
         };
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::{
+            Foundation::{WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT},
+            System::Threading::WaitForSingleObject,
+        };
+
         loop {
-            {
+            let event = {
                 let mut state = self.shared.lock();
                 if state.0 != generation {
                     return Err(Error::Disconnected);
                 }
-                match state.1.session()?.try_receive_into(buf) {
+                let session = state.1.session()?;
+                match session.try_receive_into(buf) {
                     Err(ReceiveError::NoData) => {}
                     result => return result.map_err(map_receive),
                 }
+                session
+                    .read_event()
+                    .and_then(|event| event.try_clone_to_owned())
+                    .map_err(crate::observe::io_error)?
+            };
+            // SAFETY: the owned duplicate survives the entire native wait,
+            // even if another thread ends the session. Timeout bounds the
+            // delay before checking the generation again after Down.
+            match unsafe { WaitForSingleObject(event.as_raw_handle(), 25) } {
+                WAIT_OBJECT_0 | WAIT_TIMEOUT => {}
+                WAIT_FAILED => return Err(crate::observe::io_error(io::Error::last_os_error())),
+                _ => return Err(Error::InvalidState),
             }
-            std::thread::sleep(Duration::from_millis(1));
         }
     }
 

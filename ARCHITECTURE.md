@@ -811,3 +811,10 @@ observe session generation changes. MTU plus state patches restore the
 original per-family MTUs on a failed later transition (best effort).
 The public provider requires the async feature; the Windows platform
 feature propagates it and the matching Async Lattice platform selection.
+
+The Windows provider preflights a requested alias with IP Helper before
+creation. This check is not atomic against an external concurrent rename
+or create; the driver result and returned alias remain authoritative.
+Synchronous receive now blocks on a duplicated native event handle, with
+a 25 ms bound to recheck the session generation after a transition.
+Only synchronous reader admission and send-ring backpressure use sleeps.

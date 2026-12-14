@@ -1826,10 +1826,8 @@ mod native_windows_facade_tests {
         let dll = std::env::var_os("WINTUN_TEST_DLL").expect("absolute trusted CI DLL");
         let reactor = tunnel_lattice_backend_windows::Reactor::new().unwrap();
         // SAFETY: CI downloads the pinned official Wintun DLL.
-        let backend = unsafe {
-            WindowsBackend::with_reactor(reactor, std::path::Path::new(&dll))
-        }
-        .unwrap();
+        let backend =
+            unsafe { WindowsBackend::with_reactor(reactor, std::path::Path::new(&dll)) }.unwrap();
         let tunnel = Tunnel::new(backend);
         assert!(tunnel.capabilities().contains(Capability::NATIVE_ASYNC));
         assert!(!tunnel.capabilities().contains(Capability::TAP_DEVICES));
@@ -1841,6 +1839,10 @@ mod native_windows_facade_tests {
             .open(DeviceConfig::new(DeviceKind::Tun).with_mtu(1400))
             .unwrap();
         let before = device.snapshot().unwrap();
+        assert!(matches!(
+            tunnel.open(DeviceConfig::new(DeviceKind::Tun).with_name(&before.name)),
+            Err(Error::AlreadyExists)
+        ));
         assert_eq!(before.mtu, 1400);
         assert!(device.capabilities().contains(Capability::NATIVE_ASYNC));
         drop(device.packet_stream(1400).unwrap());
