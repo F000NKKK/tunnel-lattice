@@ -3,9 +3,7 @@
 use std::io;
 
 use tunnel_lattice_core::{Error, PlatformErrorCode, Result};
-use tunnel_lattice_model::{
-    Device, DeviceId, DeviceKind, backend::admin_from_oper_status,
-};
+use tunnel_lattice_model::{Device, DeviceId, DeviceKind, backend::admin_from_oper_status};
 
 pub(crate) fn io_error(error: io::Error) -> Error {
     match error.kind() {
@@ -15,9 +13,11 @@ pub(crate) fn io_error(error: io::Error) -> Error {
         io::ErrorKind::InvalidInput => Error::InvalidState,
         io::ErrorKind::Unsupported => Error::Unsupported,
         _ => Error::Platform(
-            error.raw_os_error().map_or(PlatformErrorCode::Unknown, |code| {
-                PlatformErrorCode::Windows(code as u32)
-            }),
+            error
+                .raw_os_error()
+                .map_or(PlatformErrorCode::Unknown, |code| {
+                    PlatformErrorCode::Windows(code as u32)
+                }),
         ),
     }
 }
@@ -27,7 +27,10 @@ fn observed(luid: u64, alias: &[u16], mtu: u32, oper_status: i32) -> Result<Devi
     if luid == 0 || mtu == 0 {
         return Err(Error::InvalidState);
     }
-    let end = alias.iter().position(|&unit| unit == 0).ok_or(Error::InvalidState)?;
+    let end = alias
+        .iter()
+        .position(|&unit| unit == 0)
+        .ok_or(Error::InvalidState)?;
     if end == 0 {
         return Err(Error::InvalidState);
     }
@@ -94,7 +97,10 @@ mod tests {
             (1, &[0xd800, 0][..], 1500),
             (1, &[65, 0][..], 0),
         ] {
-            assert!(matches!(observed(luid, alias, mtu, 1), Err(Error::InvalidState)));
+            assert!(matches!(
+                observed(luid, alias, mtu, 1),
+                Err(Error::InvalidState)
+            ));
         }
     }
 
