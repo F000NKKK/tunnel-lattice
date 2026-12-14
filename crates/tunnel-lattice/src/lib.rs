@@ -1,12 +1,13 @@
 //! Cross-platform Rust library for TUN/TAP tunnel interfaces, designed to
 //! compose with the rest of the Lattice networking stack.
 //!
-//! Start with [`Tunnel::connect`] (available with the default `tun-rs`
+//! Start with `Tunnel::connect` (available with the default `tun-rs`
 //! feature) to open a device:
 //!
 //! ```no_run
 //! use tunnel_lattice::{DeviceConfig, DeviceKind, Result, Tunnel};
 //!
+//! # #[cfg(feature = "tun-rs")]
 //! fn main() -> Result<()> {
 //!     let tunnel = Tunnel::connect();
 //!     let device = tunnel.open(DeviceConfig::new(DeviceKind::Tun).with_mtu(1500))?;
@@ -26,6 +27,9 @@
 //!
 //! ## Feature flags
 //!
+//! - `linux`: selects the native Linux TUN/TAP backend and Async Lattice.
+//!   Use `Tunnel::with_reactor(runtime.handle().reactor().clone())`.
+//!   No tun-rs or external runtime is required in this feature profile.
 //! - `tun-rs` (default): selects `tunnel-lattice-backend-tunrs`,
 //!   implemented on top of the cross-platform `tun-rs` crate. This is a
 //!   Cargo feature rather than a `target_os` cfg gate so a future
@@ -55,6 +59,8 @@
 
 #[cfg(feature = "async")]
 pub use tunnel_lattice_async::{PacketBuf, PacketPool, PacketStream};
+#[cfg(all(feature = "linux", target_os = "linux"))]
+pub use tunnel_lattice_backend_linux::{LinuxBackend, LinuxDevice};
 #[cfg(feature = "tun-rs")]
 pub use tunnel_lattice_backend_tunrs::{TunRsBackend, TunRsDevice};
 pub use tunnel_lattice_core::{Error, PlatformErrorCode, Result};
@@ -158,6 +164,18 @@ where
             device: std::sync::Arc::new(self.backend.open(config)?),
             kind,
         })
+    }
+}
+
+#[cfg(all(feature = "linux", target_os = "linux"))]
+impl Tunnel<LinuxBackend> {
+    /// Selects native Linux TUN/TAP using the application's reactor.
+    ///
+    /// The reactor must be driven by the caller. Creating this provider
+    /// starts no worker and opens no device. Opening and configuring a
+    /// TUN/TAP device remains an explicit, synchronous privileged operation.
+    pub fn with_reactor(reactor: tunnel_lattice_backend_linux::Reactor) -> Self {
+        Self::new(LinuxBackend::with_reactor(reactor))
     }
 }
 
@@ -947,7 +965,7 @@ mod platform_surface_tests {
 /// privilege needed there).
 #[cfg(all(test, feature = "tun-rs"))]
 mod privileged_tests {
-    #[cfg(feature = "async")]
+    #[cfg(any(feature = "async-io", feature = "tokio"))]
     use futures::FutureExt;
 
     use super::*;
@@ -960,7 +978,7 @@ mod privileged_tests {
             .expect("build a Tokio runtime")
     }
 
-    #[cfg(feature = "async")]
+    #[cfg(any(feature = "async-io", feature = "tokio"))]
     #[test]
     #[ignore = "requires CAP_NET_ADMIN/Administrator/root to open a TUN device"]
     fn packet_stream_dispatches_to_the_native_no_thread_path() {
@@ -1009,7 +1027,7 @@ mod privileged_tests {
     /// addresses (192.0.2.1 -> 192.0.2.2, port 9 "discard"), with a valid
     /// header checksum and the UDP checksum left at zero (allowed for
     /// IPv4). The host drops it after routing; the write itself succeeds.
-    #[cfg(feature = "async")]
+    #[cfg(any(feature = "async-io", feature = "tokio"))]
     fn ipv4_udp_packet() -> [u8; 32] {
         let mut packet = [0u8; 32];
         packet[0] = 0x45; // version 4, header length 5 words
@@ -1041,7 +1059,7 @@ mod privileged_tests {
         u16::try_from(sum).expect("folded into 16 bits")
     }
 
-    #[cfg(feature = "async")]
+    #[cfg(any(feature = "async-io", feature = "tokio"))]
     #[test]
     fn the_test_packet_has_a_valid_ipv4_header_checksum() {
         let packet = ipv4_udp_packet();
@@ -1057,7 +1075,7 @@ mod privileged_tests {
     }
 
     /// Opens a TUN device and sends one packet through `send_async`.
-    #[cfg(feature = "async")]
+    #[cfg(any(feature = "async-io", feature = "tokio"))]
     async fn open_and_send_async() -> Result<usize> {
         let device = Tunnel::connect().open(DeviceConfig::new(DeviceKind::Tun).with_mtu(1400))?;
         device.send_async(&ipv4_udp_packet()).await
@@ -1598,7 +1616,7 @@ mod privileged_tests {
     /// `send_async` through a second clone; the reply must come out of the
     /// stream. On a timeout the stream is cancelled, which drops it and
     /// its in-flight receive.
-    #[cfg(feature = "async")]
+    #[cfg(any(feature = "async-io", feature = "tokio"))]
     #[test]
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     #[ignore = "requires CAP_NET_ADMIN/Administrator/root to open and address a TUN device"]
@@ -1709,5 +1727,31 @@ mod privileged_tests {
             sent,
         }
         .assert_ok("packet_stream + send_async");
+    }
+}
+
+#[cfg(all(test, feature = "linux", target_os = "linux"))]
+mod native_linux_facade_tests {
+    use super::*;
+
+    #[test]
+    fn native_provider_reports_async_without_opening_a_device() {
+        let reactor = tunnel_lattice_backend_linux::Reactor::new().unwrap();
+        let tunnel = Tunnel::with_reactor(reactor);
+        assert!(tunnel.capabilities().contains(Capability::NATIVE_ASYNC));
+        assert!(tunnel.capabilities().contains(Capability::MULTI_QUEUE));
+    }
+
+    #[test]
+    #[ignore = "requires CAP_NET_ADMIN and /dev/net/tun"]
+    fn native_facade_opens_device_and_constructs_packet_stream() {
+        let reactor = tunnel_lattice_backend_linux::Reactor::new().unwrap();
+        let tunnel = Tunnel::with_reactor(reactor);
+        let device = tunnel
+            .open(DeviceConfig::new(DeviceKind::Tun).with_mtu(1400))
+            .unwrap();
+        assert!(device.capabilities().contains(Capability::NATIVE_ASYNC));
+        let stream = device.packet_stream(1400).unwrap();
+        drop(stream);
     }
 }

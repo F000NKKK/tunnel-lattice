@@ -103,6 +103,18 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.features.name == 'default'
         run: cargo test -p tunnel-lattice-backend-linux --features async
 
+      - name: Check native Linux facade with no external runtime
+        if: matrix.os == 'ubuntu-latest' && matrix.features.name == 'default'
+        shell: bash
+        run: |
+          cargo clippy -p tunnel-lattice --no-default-features --features linux --all-targets -- -D warnings
+          cargo test -p tunnel-lattice --no-default-features --features linux
+          deps=$(cargo tree -p tunnel-lattice --no-default-features --features linux -e normal,build,dev --prefix none --format '{p}')
+          if printf '%s\n' "$deps" | grep -E '^(tokio|tokio-macros|tokio-util|tokio-stream|tokio-rustls|async-io|async-std|smol|async-executor|tun-rs) v'; then
+            echo "Unexpected external runtime or tunnel implementation"
+            exit 1
+          fi
+
       - name: cargo bench -p tunnel-lattice-async --no-run
         if: matrix.features.name == 'default'
         run: cargo bench -p tunnel-lattice-async --no-run
@@ -373,6 +385,15 @@ jobs:
 
       # The experimental Darwin backend uses a native utun control socket.
       # Exercise its private lifecycle and snapshot tests once on macOS.
+      - name: Native Linux facade real-device test
+        if: matrix.os == 'ubuntu-latest' && matrix.features.name == 'default'
+        shell: bash
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/native-linux-facade-tests.log"
+          sudo env "PATH=$PATH" "HOME=$HOME" cargo test -p tunnel-lattice --no-default-features --features linux --lib -- --ignored native_linux_facade_tests:: --test-threads=1 2>&1 | tee "$log"
+          grep -Eq '^test result: ok\. 1 passed;' "$log"
+
       - name: Native Darwin backend real-device tests
         if: ${{ !cancelled() && matrix.os == 'macos-latest' && matrix.features.name == 'default' }}
         timeout-minutes: 5

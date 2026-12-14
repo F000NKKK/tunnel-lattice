@@ -725,3 +725,14 @@ once per process on the first call, and is cached (a driver installed
 later is noticed after a restart). Either answer is advisory: `open` is
 never refused because of it, and a missing driver is still reported by
 `open` as `Error::DriverUnavailable`.
+
+## Native Linux facade and runtime ownership
+
+The `linux` feature selects the native Linux TUN/TAP backend with Async
+Lattice readiness. It no longer selects tun-rs implicitly. Applications
+construct `Tunnel::with_reactor` using their existing native reactor. The
+backend owns TUN descriptors, packet framing and synchronous netlink
+control; the reactor owns readiness and wakeups. No private epoll worker
+or compatibility executor is started. The explicit synchronous tun-rs
+backend remains available while macOS and Windows packet backends are
+migrated. Legacy async tun-rs features are not part of the target design.

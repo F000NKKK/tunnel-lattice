@@ -13,7 +13,7 @@ description = "Cross-platform Rust library for TUN/TAP tunnel interfaces, design
 readme = "README.md"
 
 [features]
-linux = ["tun-rs", "tunnel-lattice-async?/linux"]
+linux = ["dep:tunnel-lattice-backend-linux", "tunnel-lattice-backend-linux/async", "async", "tunnel-lattice-async/linux"]
 windows = ["tun-rs", "tunnel-lattice-async?/windows"]
 macos = ["tun-rs", "tunnel-lattice-async?/macos"]
 # Selects the tun-rs-backed implementation. This is a Cargo feature, not a
@@ -49,6 +49,9 @@ tunnel-lattice-backend-tunrs = { workspace = true, optional = true }
 tunnel-lattice-async = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread"], optional = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+tunnel-lattice-backend-linux = { workspace = true, optional = true }
+
 [dev-dependencies]
 futures = { workspace = true }
 # The device benchmark's thread-bridge path calls `from_device_with_pool`
@@ -62,3 +65,4 @@ tunnel-lattice-async = { workspace = true }
 [[bench]]
 name = "device"
 harness = false
+required-features = ["tun-rs"]

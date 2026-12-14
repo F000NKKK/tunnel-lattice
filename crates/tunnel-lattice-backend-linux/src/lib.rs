@@ -28,6 +28,9 @@ mod offload;
 mod reactor;
 mod tun;
 
+#[cfg(feature = "async")]
+pub use async_lattice::native::Reactor;
+
 use std::ffi::c_int;
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

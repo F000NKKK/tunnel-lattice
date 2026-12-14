@@ -58,7 +58,7 @@ use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[cfg(feature = "async")]
+#[cfg(any(feature = "async-io", feature = "tokio"))]
 use futures::StreamExt;
 use tunnel_lattice::{
     Capability, DeviceConfig, DeviceKind, DeviceObserver, DeviceProvider, Error, PacketIo,
@@ -146,7 +146,7 @@ impl Path {
 
     fn label(self) -> &'static str {
         match self {
-            Path::Sync if cfg!(feature = "async") => {
+            Path::Sync if cfg!(any(feature = "async-io", feature = "tokio")) => {
                 "sync Handle::recv/send (blocking on the async device)"
             }
             Path::Sync => "sync Handle::recv/send",
@@ -160,7 +160,7 @@ impl Path {
 
     /// The paths this build measures (or reports as skipped).
     fn all() -> Vec<Path> {
-        if cfg!(feature = "async") {
+        if cfg!(any(feature = "async-io", feature = "tokio")) {
             vec![Path::Sync, Path::NativeAsync, Path::ThreadBridge]
         } else {
             vec![Path::Sync, Path::ThreadBridge]
@@ -235,7 +235,7 @@ fn reflect_blocking(
 }
 
 /// The reflector loop over `Handle::packet_stream` and `Handle::send_async`.
-#[cfg(feature = "async")]
+#[cfg(any(feature = "async-io", feature = "tokio"))]
 async fn reflect_stream(
     handle: tunnel_lattice::Handle<TunRsDevice>,
     framing: Framing,
@@ -401,13 +401,13 @@ fn start(runtime: &Runtime, path: Path, kind: DeviceKind, flow: Flow) -> Result<
                         .unwrap_or_else(|err| Err(format!("the reflector task failed: {err}")));
                     let _ = tx.send(result);
                 }),
-                #[cfg(all(feature = "async", not(feature = "tokio")))]
+                #[cfg(all(any(feature = "async-io", feature = "tokio"), not(feature = "tokio")))]
                 _ => thread::spawn(move || {
                     let result =
                         futures::executor::block_on(reflect_stream(handle, framing, flow, buf_len));
                     let _ = tx.send(result);
                 }),
-                #[cfg(not(feature = "async"))]
+                #[cfg(not(any(feature = "async-io", feature = "tokio")))]
                 _ => return Err("native async needs the async-io or tokio feature".into()),
             };
             Ok(Running {
