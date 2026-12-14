@@ -209,12 +209,7 @@ mod tests {
             ),
             Err(Error::NotFound)
         ));
-        apply_pair(
-            true,
-            |_| Ok(true),
-            |_, _| panic!("already configured"),
-        )
-        .unwrap();
+        apply_pair(true, |_| Ok(true), |_, _| panic!("already configured")).unwrap();
     }
 
     #[cfg(target_os = "macos")]

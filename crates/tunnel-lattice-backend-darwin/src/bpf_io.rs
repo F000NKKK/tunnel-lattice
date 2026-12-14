@@ -284,11 +284,7 @@ impl Bpf {
         // One reader owns native readiness. A read may move multiple
         // records to the user-space buffer, making the fd no longer ready;
         // queued readers must inspect that buffer before parking on kqueue.
-        let _reader = self
-            .readers
-            .acquire()
-            .await
-            .map_err(io::Error::other)?;
+        let _reader = self.readers.acquire().await.map_err(io::Error::other)?;
         self.attempt(reactor, async_lattice::readiness::Interest::Read, || {
             self.try_recv(out)
         })
