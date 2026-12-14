@@ -34,12 +34,13 @@ sudo scripts/bench-forward.sh run
 scripts/bench-forward.sh report target/bench-forward/runs/<UTC time>
 ```
 
-- `build [--rustflags FLAGS]` builds every forwarder in three separate cargo
-  invocations, one per build set (`sync`, `tokio`, `async-io`), into
+- `build [--rustflags FLAGS]` builds every forwarder in four separate cargo
+  invocations, one per build set (`sync`, `tokio`, `async-io`, `native`), into
   `target/bench-forward/<set>/`. FLAGS default to `-C target-cpu=native`; the
   binaries are meant to run on the machine that built them. It also records
   the git commit, the toolchain and the resolved `tun-rs` and
-  `tunnel-lattice` versions in `target/bench-forward/meta.json`.
+  `tunnel-lattice` versions and native Async Lattice package identity in
+  `target/bench-forward/meta.json`.
 - `run [--reps 5] [--duration 10] [--variants id,id|all] [--out DIR]
   [--fail-fast]` runs one warm-up run, then every selected variant once per
   repetition, rotating the order each repetition so no variant always runs
@@ -61,9 +62,10 @@ uploads the run directory, `results.json` and `results.md` as an artifact.
 ## Variants
 
 `variants.tsv` lists every variant; the script and the report tool read
-only that file. Each `tunnel-lattice` row is compared with the raw tun-rs
-row built in the same build set, so both link the same tun-rs with the same
-features.
+only that file. The compatibility rows share a build set with their tun-rs
+baseline. The native row instead pairs with a separate Tokio baseline,
+both with exactly two worker threads and one forwarding task per direction.
+Nothing in the native executable uses Tokio, async-io, or tun-rs.
 
 | Variant | Build set | What it runs | Compared with |
 |---|---|---|---|
@@ -74,12 +76,28 @@ features.
 | `tl-async-tokio-shared-pool` | tokio | as above, but both directions receive into one shared `PacketPool` of 256 slots (`packet_stream_with_pool`) | `tunrs-async-tokio` |
 | `tunrs-async-asyncio` | async-io | `tun_rs::AsyncDevice`, one `async_io::block_on` thread per direction | — |
 | `tl-async-asyncio` | async-io | facade `packet_stream` + `send_async`, one `async_io::block_on` thread per direction | `tunrs-async-asyncio` |
+| `tunrs-async-tokio-2` | tokio | Raw tun-rs baseline, fixed two workers, plain TUN | — |
+| `tl-async-native-2` | native | Native Linux TUN and the Async Lattice pool, fixed two workers, plain TUN | `tunrs-async-tokio-2` |
 | `tunrs-sync-offload` | sync | `tunrs-sync --offload`: `offload(true)`, `recv_multiple`/`send_multiple` with 128 preallocated buffers and a `GROTable` per thread | — |
 | `tl-sync-offload` | sync | `tl-sync --offload`: `with_offload(true)`; `Handle::recv` splits each kernel super-packet, `Handle::send` writes one packet per call | `tunrs-sync-offload` |
 | `tunrs-async-tokio-offload` | tokio | `tunrs-async-tokio --offload`: as `tunrs-sync-offload`, one Tokio task per direction | — |
 | `tl-async-tokio-offload` | tokio | `tl-async-tokio --offload`: `with_offload(true)`; `packet_stream` to receive, then every packet already ready (up to 128) in one `Handle::send_batch_async` | `tunrs-async-tokio-offload` |
 | `tunrs-async-asyncio-offload` | async-io | `tunrs-async-asyncio --offload`, one `async_io::block_on` thread per direction | — |
 | `tl-async-asyncio-offload` | async-io | `tl-async-asyncio --offload`, as `tl-async-tokio-offload` on async-io | `tunrs-async-asyncio-offload` |
+
+To measure only the native pair on a dedicated Linux benchmark host:
+
+```sh
+scripts/bench-forward.sh build
+sudo scripts/bench-forward.sh run --variants tunrs-async-tokio-2,tl-async-native-2
+scripts/bench-forward.sh report target/bench-forward/runs/<UTC time>
+```
+
+The native row uses one reactor and receive pool per device. It does not
+request TUN segmentation offload; the native backend does not advertise
+that capability. The comparison measures the combined backend, executor
+and buffer ownership, not the reactor in isolation. No native results are
+recorded yet.
 
 The `tunnel-lattice` variants use the public facade only. The raw tun-rs
 variants assign their addresses themselves, as tun-benchmark2 does. The
@@ -155,7 +173,7 @@ cargo test --manifest-path bench/forwarder/Cargo.toml --target-dir target/forwar
 The tests cover the command line, the report's parsing and aggregation (on
 fixtures), the paired ratio and the Markdown output. They need no
 privilege. The `bench-forwarder` job of the repository's `CI` workflow runs
-these checks on every push and pull request, in all three build sets, with
+these checks on every push and pull request, in all four build sets, with
 a `cargo check` for Windows and macOS targets and `shellcheck` on the
 script.
 

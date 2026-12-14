@@ -261,24 +261,34 @@ jobs:
       # One build set per invocation: the facade's blocking path differs
       # once an async feature is on, and tun-rs refuses two async runtimes
       # in one build (src/lib.rs has a compile_error! for more than one).
-      - name: cargo clippy -- -D warnings (sync, tokio, async-io)
+      - name: cargo clippy -- -D warnings (sync, tokio, async-io, native)
         run: |
-          for set in sync tokio async-io; do
+          for set in sync tokio async-io native; do
             cargo clippy --manifest-path bench/forwarder/Cargo.toml \
               --no-default-features --features "$set" --all-targets -- -D warnings
           done
 
+      - name: Native benchmark has no external runtime or tun-rs
+        run: |
+          cargo tree --color never --manifest-path bench/forwarder/Cargo.toml \
+            --no-default-features --features native -e normal,build --prefix none > native-tree.txt
+          grep -q '^async-lattice v' native-tree.txt
+          if grep -E '^(tokio|async-io|tun-rs) v' native-tree.txt; then exit 1; fi
+
       # Report parsing/aggregation tests on fixtures: no privilege, no
       # device.
-      - name: cargo test
-        run: cargo test --manifest-path bench/forwarder/Cargo.toml --no-default-features --features sync
+      - name: cargo test (sync, native)
+        run: |
+          for set in sync native; do
+            cargo test --manifest-path bench/forwarder/Cargo.toml --no-default-features --features "$set"
+          done
 
       # The forwarders are Linux-only; elsewhere they compile to a stub.
       # `check` needs no linker for the foreign targets.
       - name: cargo check (Windows and macOS targets)
         run: |
           for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
-            for set in sync tokio async-io; do
+            for set in sync tokio async-io native; do
               cargo check --manifest-path bench/forwarder/Cargo.toml \
                 --no-default-features --features "$set" --all-targets --target "$target"
             done

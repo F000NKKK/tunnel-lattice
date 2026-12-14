@@ -7,7 +7,7 @@
 #   never be published;
 # - the root CI runs `--workspace` under the `async-io` and `tokio` feature
 #   sets, and tun-rs refuses to build with both runtimes at once, so the
-#   three build sets below have to stay separate cargo invocations;
+#   build sets below have to stay separate cargo invocations;
 # - benchmark-only dependencies stay out of the library's preflight.
 [workspace]
 
@@ -28,12 +28,13 @@ readme = "README.md"
 # Blocking I/O: raw `tun_rs::SyncDevice` and the facade's `Handle::recv`/
 # `send` without any async feature (the facade's sync path differs with an
 # async feature enabled, so it must be measured in this build only).
-sync = ["dep:tunnel-lattice", "dep:tun-rs"]
+sync = ["dep:tunnel-lattice", "tunnel-lattice/tun-rs", "dep:tun-rs"]
 # Tokio: raw `tun_rs::AsyncDevice` and the facade's `packet_stream` +
 # `send_async`.
 tokio = [
     "dep:tunnel-lattice",
     "tunnel-lattice/tokio",
+    "tunnel-lattice/tun-rs",
     "dep:tun-rs",
     "tun-rs/async_tokio",
     "dep:tokio",
@@ -43,23 +44,35 @@ tokio = [
 async-io = [
     "dep:tunnel-lattice",
     "tunnel-lattice/async-io",
+    "tunnel-lattice/tun-rs",
     "dep:tun-rs",
     "tun-rs/async_io",
     "dep:async-io",
     "dep:futures",
 ]
 
+# Native Linux TUN and the Async Lattice executor, no compatibility runtime.
+native = ["dep:tunnel-lattice", "tunnel-lattice/linux", "dep:async-lattice", "dep:futures-util"]
+
 # Requirements are kept identical to the root workspace's
 # [workspace.dependencies] (and to the sibling Lattice crates where they
 # share one); update them together.
 [dependencies]
-tunnel-lattice = { path = "../../crates/tunnel-lattice", default-features = false, features = ["tun-rs"], optional = true }
 tun-rs = { version = "2.8.11", default-features = false, optional = true }
 tokio = { version = "1.53.1", default-features = false, features = ["rt", "rt-multi-thread"], optional = true }
 futures = { version = "0.3.34", optional = true }
 # Already in the graph through tun-rs's `async_io` feature.
 async-io = { version = "2.6.0", optional = true }
 serde_json = "1.0.151"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tunnel-lattice = { path = "../../crates/tunnel-lattice", default-features = false, optional = true }
+async-lattice = { git = "https://github.com/F000NKKK/async-lattice", rev = "2f34e00f7d6f71b65dc39f36cfaba5f54efcbcf5", version = "0.1.0", features = ["native"], optional = true }
+futures-util = { version = "0.3.34", default-features = false, features = ["std"], optional = true }
+
+[[bin]]
+name = "tl-async-native"
+required-features = ["native"]
 
 [[bin]]
 name = "tunrs-sync"

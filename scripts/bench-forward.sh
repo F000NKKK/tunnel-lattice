@@ -5,7 +5,7 @@
 # Usage:
 #   scripts/bench-forward.sh build [--rustflags FLAGS]
 #       Unprivileged. Builds the forwarders of bench/forwarder once per build
-#       set (sync, tokio, async-io) into target/bench-forward/<set>/ and
+#       set (sync, tokio, async-io, native) into target/bench-forward/<set>/ and
 #       records the git state, toolchain and resolved crate versions in
 #       target/bench-forward/meta.json. FLAGS default to
 #       "-C target-cpu=native".
@@ -38,7 +38,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 MANIFEST="$ROOT/bench/forwarder/Cargo.toml"
 REGISTRY="$ROOT/bench/forwarder/variants.tsv"
 BUILD_ROOT="$ROOT/target/bench-forward"
-BUILD_SETS=(sync tokio async-io)
+BUILD_SETS=(sync tokio async-io native)
 REPORT_BIN="$BUILD_ROOT/sync/release/forwarder-report"
 
 IF1=${TL_BENCH_IFACE1:-tun11}
@@ -104,6 +104,10 @@ cmd_build() {
     # same tun-rs; the `sync` set is enough to name both versions.
     cargo metadata --format-version 1 --manifest-path "$MANIFEST" \
         --no-default-features --features sync >"$BUILD_ROOT/cargo-metadata.json"
+    local native_rev
+    native_rev=$(cargo tree --color never --manifest-path "$MANIFEST" \
+        --no-default-features --features native --prefix none --depth 1 -e normal |
+        grep '^async-lattice v')
     local sha dirty=false
     sha=$(git -C "$ROOT" rev-parse HEAD)
     if [[ -n $(git -C "$ROOT" status --porcelain) ]]; then
@@ -114,6 +118,7 @@ cmd_build() {
         "rustc=$(rustc -V)" \
         "rustflags=$rustflags" \
         "git_sha=$sha" \
+        "async_lattice=$native_rev" \
         "git_dirty:=$dirty"
     log "built; wrote $BUILD_ROOT/meta.json"
 }

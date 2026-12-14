@@ -28,14 +28,14 @@ pub const SCHEMA: &str = "tunnel-lattice-forwarder-bench/1";
 const VARIANT_COLUMNS: usize = 12;
 
 /// The build sets a variant can belong to.
-const BUILD_SETS: [&str; 3] = ["sync", "tokio", "async-io"];
+const BUILD_SETS: [&str; 4] = ["sync", "tokio", "async-io", "native"];
 
 /// One row of the variant registry (`variants.tsv`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Variant {
     /// Unique id; also the run directory name.
     pub id: String,
-    /// `sync`, `tokio` or `async-io`.
+    /// `sync`, `tokio`, `async-io` or `native`.
     pub build_set: String,
     /// Binary name in that build set.
     pub binary: String,
@@ -49,7 +49,7 @@ pub struct Variant {
     pub family: String,
     /// `sync` or `async`.
     pub mode: String,
-    /// `threads`, `tokio` or `async-io`.
+    /// `threads`, `tokio`, `async-io` or `async-lattice`.
     pub runtime: String,
     /// The API layer measured: `tun-rs` or `facade`.
     pub layer: String,
@@ -611,6 +611,7 @@ pub fn collect(dir: &Path) -> Result<Value, String> {
         },
         "versions": {
             "tun-rs": meta.get("tun_rs").cloned().unwrap_or(Value::Null),
+            "async-lattice": meta.get("async_lattice").cloned().unwrap_or(Value::Null),
             "tunnel-lattice": meta.get("tunnel_lattice").cloned().unwrap_or(Value::Null),
             "iperf3": env_str("iperf3"),
         },

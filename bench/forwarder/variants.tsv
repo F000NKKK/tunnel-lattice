@@ -2,7 +2,7 @@
 # into every run directory for forwarder-report. Tab-separated; "-" is an
 # empty field; lines starting with "#" are comments.
 #
-# Columns: id, build_set (sync|tokio|async-io), binary, args, baseline id,
+# Columns: id, build_set (sync|tokio|async-io|native), binary, args, baseline id,
 # offload (0|1), family, mode, runtime, layer, buffers, label.
 #
 # A baseline row (baseline "-") is raw tun-rs; every other row is compared
@@ -23,3 +23,5 @@ tunrs-async-tokio-offload	tokio	tunrs-async-tokio	--offload	-	1	tun-rs	async	tok
 tl-async-tokio-offload	tokio	tl-async-tokio	--offload	tunrs-async-tokio-offload	1	tunnel-lattice	async	tokio	facade	pool-default	tunnel-lattice async offload (Tokio, packet_stream + send_batch_async)
 tunrs-async-asyncio-offload	async-io	tunrs-async-asyncio	--offload	-	1	tun-rs	async	async-io	tun-rs	batch-128	tun-rs async offload (async-io, recv_multiple/send_multiple)
 tl-async-asyncio-offload	async-io	tl-async-asyncio	--offload	tunrs-async-asyncio-offload	1	tunnel-lattice	async	async-io	facade	pool-default	tunnel-lattice async offload (async-io, packet_stream + send_batch_async)
+tunrs-async-tokio-2	tokio	tunrs-async-tokio	--threads 2	-	0	tun-rs	async	tokio	tun-rs	vec-64k	tun-rs async (Tokio, two workers)
+tl-async-native-2	native	tl-async-native	--threads 2	tunrs-async-tokio-2	0	tunnel-lattice	async	async-lattice	facade	pool-default	tunnel-lattice native async (two workers)

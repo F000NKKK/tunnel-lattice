@@ -6,7 +6,7 @@ name: Forwarder benchmark
 #
 # Manual `workflow_dispatch` only: the benchmark needs root for the TUN
 # devices and the network namespace, takes about half an hour with every
-# variant at the defaults (13 variants, plain and segmentation offload), and
+# variant at the defaults (15 variants, plain and segmentation offload), and
 # its numbers are only meaningful as a recorded artifact. The `variants`
 # input selects a subset, for example only the offload rows. Building, linting
 # and testing the standalone bench/forwarder workspace on every push and

@@ -10,7 +10,7 @@
 //!   `scripts/bench-forward.sh run` into `results.json` and a Markdown
 //!   table.
 //!
-//! Exactly one build set (`sync`, `tokio` or `async-io`) may be enabled per
+//! Exactly one build set (`sync`, `tokio`, `async-io` or `native`) may be enabled per
 //! build: the facade's blocking path differs once an async feature is on,
 //! and tun-rs refuses two async runtimes in one build.
 
@@ -18,9 +18,13 @@
     all(feature = "sync", feature = "tokio"),
     all(feature = "sync", feature = "async-io"),
     all(feature = "tokio", feature = "async-io"),
+    all(
+        feature = "native",
+        any(feature = "sync", feature = "tokio", feature = "async-io")
+    ),
 ))]
 compile_error!(
-    "enable exactly one of the `sync`, `tokio` and `async-io` features per build \
+    "enable exactly one of the `sync`, `tokio`, `async-io` and `native` features per build \
      (scripts/bench-forward.sh builds each set separately)"
 );
 

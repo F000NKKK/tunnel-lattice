@@ -45,7 +45,7 @@ pub struct Args {
     pub iface2: String,
     /// Address of the second device.
     pub ip2: Ipv4Addr,
-    /// Threads per direction (sync), or runtime worker threads (Tokio);
+    /// Threads per direction (sync), or runtime worker threads (Tokio/native);
     /// `None` keeps each binary's default.
     pub threads: Option<usize>,
     /// MTU of both devices.
