@@ -152,21 +152,55 @@ mod tests {
         });
         let (a, b) = queue
             .driver()
-            .block_on_until(
-                Instant::now() + Duration::from_secs(2),
-                async {
-                    async_lattice::join!(
-                        queue.recv(device.as_fd(), &mut first),
-                        queue.recv(device.as_fd(), &mut second)
-                    )
-                },
-            )
+            .block_on_until(Instant::now() + Duration::from_secs(2), async {
+                async_lattice::join!(
+                    queue.recv(device.as_fd(), &mut first),
+                    queue.recv(device.as_fd(), &mut second)
+                )
+            })
             .unwrap();
         writer.join().unwrap();
         assert_eq!((a.unwrap(), b.unwrap()), (1, 1));
         let mut got = [first[0], second[0]];
         got.sort_unstable();
         assert_eq!(&got, b"ab");
+    }
+
+    #[test]
+    fn cancelling_one_queue_leaves_another_queue_armed_on_the_same_reactor() {
+        let (first, first_peer) = pair();
+        let (second, second_peer) = pair();
+        let queue = Queue::new(Reactor::new().unwrap());
+        let other_queue = queue.clone();
+        let mut first_buffer = [0; 8];
+        let mut second_buffer = [0; 8];
+        let deadline = Instant::now() + Duration::from_secs(2);
+        queue
+            .driver()
+            .block_on_until(deadline, async {
+                let mut second_read =
+                    std::pin::pin!(other_queue.recv(second.as_fd(), &mut second_buffer));
+                std::future::poll_fn(|cx| {
+                    let mut first_read =
+                        std::pin::pin!(queue.recv(first.as_fd(), &mut first_buffer));
+                    assert!(first_read.as_mut().poll(cx).is_pending());
+                    assert!(second_read.as_mut().poll(cx).is_pending());
+                    Poll::Ready(())
+                })
+                .await;
+                first_peer.send(b"kept").unwrap();
+                second_peer.send(b"other").unwrap();
+                assert_eq!(second_read.await.unwrap(), 5);
+            })
+            .unwrap();
+        assert_eq!(&second_buffer[..5], b"other");
+        assert_eq!(first_buffer, [0; 8]);
+        let len = queue
+            .driver()
+            .block_on_until(deadline, queue.recv(first.as_fd(), &mut first_buffer))
+            .unwrap()
+            .unwrap();
+        assert_eq!(&first_buffer[..len], b"kept");
     }
 
     #[test]
