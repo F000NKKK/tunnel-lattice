@@ -128,6 +128,18 @@ jobs:
             exit 1
           fi
 
+      - name: Check native Windows event readiness without external runtimes
+        if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo clippy -p tunnel-lattice-backend-windows --features async --all-targets -- -D warnings
+          deps=$(cargo tree -p tunnel-lattice-backend-windows --features async -e normal,build,dev --prefix none --format '{p}')
+          if printf '%s\n' "$deps" | grep -E '^(tokio(-[^ ]*)?|async-io|async-std|smol|async-executor|tun-rs) v'; then
+            echo "Unexpected external runtime or tunnel implementation"
+            exit 1
+          fi
+
       - name: Test Darwin packet readiness without external runtimes
         if: matrix.os != 'windows-latest' && matrix.features.name == 'default'
         shell: bash
@@ -322,6 +334,17 @@ jobs:
           Invoke-WebRequest -Uri https://www.wintun.net/builds/wintun-0.14.1.zip -OutFile wintun.zip
           Expand-Archive -Path wintun.zip -DestinationPath wintun
           echo "$PWD\wintun\wintun\bin\amd64" | Out-File -FilePath $env:GITHUB_PATH -Append
+          echo "WINTUN_TEST_DLL=$PWD\wintun\wintun\bin\amd64\wintun.dll" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Native Windows Wintun session event cancellation
+        if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/native-wintun-event.log"
+          cargo test -p tunnel-lattice-backend-windows --features async --lib -- --ignored --exact wintun::tests::real_session_read_event_can_be_cancelled_and_rearmed --test-threads=1 2>&1 | tee "$log"
+          grep -Eq '^test result: ok\. 1 passed;' "$log"
 
       # Stages (does not install) the tap-windows6 `tap0901` driver package
       # in the driver store. tun-rs's TAP open, and the backend's host-level

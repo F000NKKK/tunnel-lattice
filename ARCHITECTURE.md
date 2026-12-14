@@ -746,3 +746,17 @@ packet I/O, observation and administrative mutation. TAP, explicit names,
 and feth/BPF packet integration are not available in this provider. The
 explicit synchronous tun-rs backend remains a separate choice; there is
 no automatic fallback on an unsupported request.
+
+## Native Windows Wintun readiness (internal)
+
+Wintun's receive event is a Win32 event HANDLE, not a Winsock socket.
+The private Windows backend now borrows that event from the Wintun
+session and uses the Async Lattice Windows event wait. Async Lattice
+uses the native OS thread pool for event notifications only; tasks run
+on its application-owned driver. Each wait duplicates the HANDLE,
+so cancellation never closes the original session event. The current
+private receive method restricts a session to one active reader and
+retries packet receive after each notification. Send-ring-full handling,
+concurrent receive semantics, native device configuration, TAP and
+public facade integration remain incomplete. The SDK remains on its
+previous coherent dependency revisions pending native CI validation.

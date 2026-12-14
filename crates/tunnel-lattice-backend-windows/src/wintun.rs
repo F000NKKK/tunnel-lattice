@@ -1,7 +1,8 @@
-//! Private Wintun loader and resource ownership; packet I/O is not yet wired.
+//! Private Wintun loader, session ownership and native packet readiness.
 
 use std::ffi::c_void;
 use std::io;
+use std::os::windows::io::BorrowedHandle;
 use std::path::Path;
 use std::ptr::{self, NonNull};
 use std::sync::Arc;
@@ -18,6 +19,7 @@ type OpenAdapter = unsafe extern "system" fn(*const u16) -> *mut c_void;
 type CloseAdapter = unsafe extern "system" fn(*mut c_void);
 type StartSession = unsafe extern "system" fn(*mut c_void, u32) -> *mut c_void;
 type EndSession = unsafe extern "system" fn(*mut c_void);
+type GetReadWaitEvent = unsafe extern "system" fn(*mut c_void) -> *mut c_void;
 type ReceivePacket = unsafe extern "system" fn(*mut c_void, *mut u32) -> *mut u8;
 type ReleaseReceivePacket = unsafe extern "system" fn(*mut c_void, *const u8);
 type AllocateSendPacket = unsafe extern "system" fn(*mut c_void, u32) -> *mut u8;
@@ -30,6 +32,7 @@ struct Api {
     close_adapter: CloseAdapter,
     start_session: StartSession,
     end_session: EndSession,
+    get_read_wait_event: GetReadWaitEvent,
     receive_packet: ReceivePacket,
     release_receive_packet: ReleaseReceivePacket,
     allocate_send_packet: AllocateSendPacket,
@@ -74,6 +77,9 @@ impl Api {
                     .map_err(io::Error::other)?,
                 end_session: *library
                     .get(b"WintunEndSession\0")
+                    .map_err(io::Error::other)?,
+                get_read_wait_event: *library
+                    .get(b"WintunGetReadWaitEvent\0")
                     .map_err(io::Error::other)?,
                 receive_packet: *library
                     .get(b"WintunReceivePacket\0")
@@ -172,5 +178,88 @@ impl Session<Api> {
         let handle = NonNull::new(handle).ok_or_else(io::Error::last_os_error)?;
         // SAFETY: Wintun returned a fresh session for this adapter.
         Ok(unsafe { Self::from_handle(adapter, handle) })
+    }
+}
+
+impl Session<Api> {
+    /// Borrows the receive event from the session; Wintun owns and closes it.
+    fn read_event(&self) -> io::Result<BorrowedHandle<'_>> {
+        // SAFETY: self owns a live session and the loaded DLL has the
+        // Wintun ABI. The returned event belongs to this session.
+        let raw = unsafe { (self.api().get_read_wait_event)(self.handle().as_ptr()) };
+        if raw.is_null() || raw as isize == -1 {
+            return Err(io::Error::other("Wintun returned an invalid read event"));
+        }
+        // SAFETY: the session keeps the event live for this borrow.
+        Ok(unsafe { BorrowedHandle::borrow_raw(raw) })
+    }
+
+    /// Receives with native event readiness, one pending reader per session.
+    ///
+    /// The exclusive borrow prevents a second reader from consuming an
+    /// auto-reset event. No receive buffer is retained across an await and
+    /// cancellation drops only the event wait, not the session or a packet.
+    /// Always retry receive before arming another wait: cancellation can
+    /// race with signal consumption, but the packet remains in the ring.
+    #[cfg(feature = "async")]
+    async fn recv_async(
+        &mut self,
+        reactor: &async_lattice::native::Reactor,
+        out: &mut [u8],
+    ) -> Result<usize, crate::packet::ReceiveError> {
+        use crate::packet::ReceiveError;
+
+        loop {
+            match self.try_receive_into(out) {
+                Err(ReceiveError::NoData) => {}
+                result => return result,
+            }
+            let event = self.read_event().map_err(ReceiveError::Io)?;
+            // SAFETY: WintunGetReadWaitEvent returns a live Windows event
+            // suitable for waiting. The reactor owns a duplicate until the
+            // one-shot wait completes or is cancelled.
+            let wait = unsafe { reactor.wait_event(event) }.map_err(ReceiveError::Io)?;
+            wait.await.map_err(ReceiveError::Io)?;
+        }
+    }
+}
+
+#[cfg(all(test, feature = "async"))]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    #[ignore = "requires Wintun 0.14.1 DLL and Windows administrator privileges"]
+    fn real_session_read_event_can_be_cancelled_and_rearmed() {
+        let path = std::env::var_os("WINTUN_TEST_DLL").expect("absolute path to trusted CI DLL");
+        // SAFETY: CI explicitly downloads the pinned official Wintun DLL.
+        let api = unsafe { Api::load(Path::new(&path)) }.unwrap();
+        let name = format!("lattice-native-{}", std::process::id());
+        let adapter = Adapter::create(api, &name, "Lattice").unwrap();
+        let mut session = Session::start(adapter, 0x20_000).unwrap();
+        let reactor = async_lattice::native::Reactor::new().unwrap();
+        let mut packet = vec![0; 65535];
+
+        // Startup traffic (e.g. IPv6) may exist. Drain it and require two
+        // independently cancelled reads, without assuming the initial
+        // ring is empty or configuring host addresses/routes.
+        for _ in 0..2 {
+            let stop = Instant::now() + Duration::from_secs(3);
+            loop {
+                assert!(Instant::now() < stop, "could not observe an empty ring");
+                match reactor.block_on_until(
+                    Instant::now() + Duration::from_millis(100),
+                    session.recv_async(&reactor, &mut packet),
+                ) {
+                    Err(error) if error.kind() == io::ErrorKind::TimedOut => break,
+                    Ok(Ok(len)) => assert!(len <= packet.len()),
+                    other => panic!("unexpected native read result: {other:?}"),
+                }
+            }
+            // The original event is still owned by Wintun; cancellation
+            // only closes the reactor's duplicate.
+            drop(session.read_event().unwrap().try_clone_to_owned().unwrap());
+        }
     }
 }

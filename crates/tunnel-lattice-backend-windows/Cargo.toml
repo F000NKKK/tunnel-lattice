@@ -8,5 +8,9 @@ repository.workspace = true
 description = "Experimental native Windows tunnel backend, under development"
 publish = false
 
+[features]
+async = ["dep:async-lattice"]
+
 [target.'cfg(windows)'.dependencies]
+async-lattice = { workspace = true, features = ["windows"], optional = true }
 libloading = "0.9.1"

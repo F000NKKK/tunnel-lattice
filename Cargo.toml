@@ -18,7 +18,7 @@ keywords = ["cross-platform","rust","networking","tunnel","tun"]
 # Stability Rules for why each crate's version is independent).
 [workspace.dependencies]
 # Temporary exact revision until the shared waker API is published.
-async-lattice = { git = "https://github.com/F000NKKK/async-lattice", rev = "0fef4b8037c03c31c023cb918f0bccc629599532", version = "0.1.0" }
+async-lattice = { git = "https://github.com/F000NKKK/async-lattice", rev = "86ecdb4cbda8e62f3a29b58286511694c3141010", version = "0.1.0" }
 tunnel-lattice-core = { path = "crates/tunnel-lattice-core", version = "0.7.0" }
 tunnel-lattice-model = { path = "crates/tunnel-lattice-model", version = "0.7.0" }
 tunnel-lattice-platform = { path = "crates/tunnel-lattice-platform", version = "0.7.0" }
