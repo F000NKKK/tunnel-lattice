@@ -12,6 +12,11 @@ keywords.workspace = true
 description = "Runtime-agnostic futures Stream adapter for Tunnel Lattice: native over AsyncPacketIo when available, thread-bridged over PacketIo otherwise."
 readme = "README.md"
 
+[features]
+linux = ["async-lattice/linux"]
+windows = ["async-lattice/windows"]
+macos = ["async-lattice/macos"]
+
 [dependencies]
 async-lattice = { workspace = true }
 tunnel-lattice-core = { workspace = true }

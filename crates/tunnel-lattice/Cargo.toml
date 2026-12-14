@@ -13,6 +13,9 @@ description = "Cross-platform Rust library for TUN/TAP tunnel interfaces, design
 readme = "README.md"
 
 [features]
+linux = ["tun-rs", "tunnel-lattice-async?/linux"]
+windows = ["tun-rs", "tunnel-lattice-async?/windows"]
+macos = ["tun-rs", "tunnel-lattice-async?/macos"]
 # Selects the tun-rs-backed implementation. This is a Cargo feature, not a
 # target_os cfg gate, deliberately: unlike net-lattice's per-OS backends
 # (mutually exclusive by construction), a future non-tun-rs backend is
