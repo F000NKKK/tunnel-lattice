@@ -75,10 +75,10 @@ pub use tunnel_lattice_async::{PacketBuf, PacketPool, PacketStream};
 pub use tunnel_lattice_backend_darwin::{DarwinBackend, DarwinDevice};
 #[cfg(all(feature = "linux", target_os = "linux"))]
 pub use tunnel_lattice_backend_linux::{LinuxBackend, LinuxDevice};
-#[cfg(all(feature = "windows", target_os = "windows"))]
-pub use tunnel_lattice_backend_windows::{WindowsBackend, WindowsDevice};
 #[cfg(feature = "tun-rs")]
 pub use tunnel_lattice_backend_tunrs::{TunRsBackend, TunRsDevice};
+#[cfg(all(feature = "windows", target_os = "windows"))]
+pub use tunnel_lattice_backend_windows::{WindowsBackend, WindowsDevice};
 pub use tunnel_lattice_core::{Error, PlatformErrorCode, Result};
 pub use tunnel_lattice_model::{
     AdminState, DesiredAdminState, Device, DeviceConfig, DeviceConfigPatch, DeviceId, DeviceKind,

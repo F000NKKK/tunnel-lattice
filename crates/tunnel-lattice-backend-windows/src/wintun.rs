@@ -492,8 +492,8 @@ impl WindowsBackend {
             return Err(tunnel_lattice_core::Error::InvalidState);
         }
         // SAFETY: the public caller accepts the complete DLL trust contract.
-        let api = unsafe { Api::load(dll) }
-            .map_err(|_| tunnel_lattice_core::Error::DriverUnavailable)?;
+        let api =
+            unsafe { Api::load(dll) }.map_err(|_| tunnel_lattice_core::Error::DriverUnavailable)?;
         Ok(Self { api, reactor })
     }
 }
@@ -559,8 +559,8 @@ impl tunnel_lattice_platform::DeviceProvider for WindowsBackend {
         if observed.name != name {
             return Err(Error::AlreadyExists);
         }
-        let managed = ManagedSession::start(adapter.clone(), 0x20_000)
-            .map_err(crate::observe::io_error)?;
+        let managed =
+            ManagedSession::start(adapter.clone(), 0x20_000).map_err(crate::observe::io_error)?;
         if let Some(mtu) = mtu {
             adapter.set_mtu(mtu)?;
         }
