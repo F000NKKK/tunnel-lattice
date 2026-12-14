@@ -14,7 +14,7 @@ readme = "README.md"
 
 [features]
 linux = ["dep:tunnel-lattice-backend-linux", "tunnel-lattice-backend-linux/async", "async", "tunnel-lattice-async/linux"]
-windows = ["tun-rs", "tunnel-lattice-async?/windows"]
+windows = ["dep:tunnel-lattice-backend-windows", "tunnel-lattice-backend-windows/async", "async", "tunnel-lattice-async/windows"]
 macos = ["dep:tunnel-lattice-backend-darwin", "tunnel-lattice-backend-darwin/async", "async", "tunnel-lattice-async/macos"]
 # Selects the tun-rs-backed implementation. This is a Cargo feature, not a
 # target_os cfg gate, deliberately: unlike net-lattice's per-OS backends
@@ -54,6 +54,9 @@ tunnel-lattice-backend-linux = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tunnel-lattice-backend-darwin = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+tunnel-lattice-backend-windows = { workspace = true, optional = true }
 
 [dev-dependencies]
 futures = { workspace = true }

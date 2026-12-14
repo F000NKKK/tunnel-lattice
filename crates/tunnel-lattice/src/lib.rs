@@ -36,6 +36,9 @@
 //! - `linux`: selects the native Linux TUN/TAP backend and Async Lattice.
 //!   Use `Tunnel::with_reactor(runtime.handle().reactor().clone())`.
 //!   With defaults disabled, no tun-rs or external runtime is required.
+//! - `windows`: selects native Wintun TUN and Async Lattice. Load a trusted
+//!   Wintun DLL using `WindowsBackend::with_reactor`, then `Tunnel::new`.
+//!   TAP is not yet supported.
 //! - `macos`: selects native Darwin utun and Async Lattice. Supports
 //!   automatically named TUN devices (including initial MTU), not TAP.
 //!   Use the same `Tunnel::with_reactor` constructor as Linux.
@@ -72,6 +75,8 @@ pub use tunnel_lattice_async::{PacketBuf, PacketPool, PacketStream};
 pub use tunnel_lattice_backend_darwin::{DarwinBackend, DarwinDevice};
 #[cfg(all(feature = "linux", target_os = "linux"))]
 pub use tunnel_lattice_backend_linux::{LinuxBackend, LinuxDevice};
+#[cfg(all(feature = "windows", target_os = "windows"))]
+pub use tunnel_lattice_backend_windows::{WindowsBackend, WindowsDevice};
 #[cfg(feature = "tun-rs")]
 pub use tunnel_lattice_backend_tunrs::{TunRsBackend, TunRsDevice};
 pub use tunnel_lattice_core::{Error, PlatformErrorCode, Result};
@@ -1808,5 +1813,40 @@ mod native_darwin_facade_tests {
         assert!(device.capabilities().contains(Capability::NATIVE_ASYNC));
         let stream = device.packet_stream(1400).unwrap();
         drop(stream);
+    }
+}
+
+#[cfg(all(test, feature = "windows", target_os = "windows"))]
+mod native_windows_facade_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires Wintun DLL and Windows administrator privileges"]
+    fn native_facade_opens_wintun_and_constructs_packet_stream() {
+        let dll = std::env::var_os("WINTUN_TEST_DLL").expect("absolute trusted CI DLL");
+        let reactor = tunnel_lattice_backend_windows::Reactor::new().unwrap();
+        // SAFETY: CI downloads the pinned official Wintun DLL.
+        let backend = unsafe {
+            WindowsBackend::with_reactor(reactor, std::path::Path::new(&dll))
+        }
+        .unwrap();
+        let tunnel = Tunnel::new(backend);
+        assert!(tunnel.capabilities().contains(Capability::NATIVE_ASYNC));
+        assert!(!tunnel.capabilities().contains(Capability::TAP_DEVICES));
+        assert!(matches!(
+            tunnel.open(DeviceConfig::new(DeviceKind::Tap)),
+            Err(Error::Unsupported)
+        ));
+        let device = tunnel
+            .open(DeviceConfig::new(DeviceKind::Tun).with_mtu(1400))
+            .unwrap();
+        let before = device.snapshot().unwrap();
+        assert_eq!(before.mtu, 1400);
+        assert!(device.capabilities().contains(Capability::NATIVE_ASYNC));
+        drop(device.packet_stream(1400).unwrap());
+        device
+            .apply(DeviceConfigPatch::new(before.id, None, Some(1300)).unwrap())
+            .unwrap();
+        assert_eq!(device.snapshot().unwrap().mtu, 1300);
     }
 }

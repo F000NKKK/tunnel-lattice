@@ -139,6 +139,17 @@ pub(crate) fn set(
     set_pair(&mut native::Interface(luid), mtu)
 }
 
+/// Best-effort exact dual-family restoration after a later control failure.
+#[cfg(windows)]
+pub(crate) fn restore(
+    luid: windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH,
+    previous: Pair,
+) {
+    let mut access = native::Interface(luid);
+    let _ = access.set(Family::V6, previous.v6);
+    let _ = access.set(Family::V4, previous.v4);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

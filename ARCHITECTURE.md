@@ -798,3 +798,16 @@ Only Wintun-specific ownership types are marked Send (the adapter is also
 Sync); no generic native handle wrapper is made thread safe by assertion.
 This remains internal until provider and blocking packet-I/O contracts are
 integrated and verified.
+
+The Windows platform feature now selects the native Wintun provider
+instead of tun-rs. Applications explicitly load a trusted absolute DLL
+path with the caller's reactor, then construct Tunnel::new(backend).
+The provider supports TUN only; no TAP, persistence, offload or hardware
+multi-queue capability is reported. The blocking PacketIo contract uses
+short bounded sleeps on the calling thread, never a nested reactor driver
+or a background worker; asynchronous I/O uses native event waits and the
+shared reactor timer. Pending reads queued for admission independently
+observe session generation changes. MTU plus state patches restore the
+original per-family MTUs on a failed later transition (best effort).
+The public provider requires the async feature; the Windows platform
+feature propagates it and the matching Async Lattice platform selection.

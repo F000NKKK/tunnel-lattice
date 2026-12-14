@@ -5,13 +5,13 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Experimental native Windows tunnel backend, under development"
-publish = false
+description = "Native Windows Wintun backend for Tunnel Lattice."
 
 [features]
-async = ["dep:async-lattice"]
+async = ["dep:async-lattice", "tunnel-lattice-platform/async"]
 
 [dependencies]
+tunnel-lattice-platform = { workspace = true }
 tunnel-lattice-core = { workspace = true }
 tunnel-lattice-model = { workspace = true, features = ["backend"] }
 async-lattice = { workspace = true, optional = true }

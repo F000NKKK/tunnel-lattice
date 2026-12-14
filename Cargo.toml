@@ -25,6 +25,7 @@ tunnel-lattice-platform = { path = "crates/tunnel-lattice-platform", version = "
 tunnel-lattice-backend-tunrs = { path = "crates/tunnel-lattice-backend-tunrs", version = "0.6.0" }
 tunnel-lattice-backend-linux = { path = "crates/tunnel-lattice-backend-linux", version = "0.2.0" }
 tunnel-lattice-backend-darwin = { path = "crates/tunnel-lattice-backend-darwin", version = "0.1.0" }
+tunnel-lattice-backend-windows = { path = "crates/tunnel-lattice-backend-windows", version = "0.1.0" }
 tunnel-lattice-async = { path = "crates/tunnel-lattice-async", version = "0.6.0" }
 tunnel-lattice = { path = "crates/tunnel-lattice", version = "0.6.0" }
 

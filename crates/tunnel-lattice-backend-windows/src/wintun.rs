@@ -362,16 +362,22 @@ impl SharedSession {
     }
 
     async fn recv(&self, out: &mut [u8]) -> tunnel_lattice_core::Result<usize> {
-        use async_lattice::runtime::race::{Either, race};
         use crate::packet::ReceiveError;
+        use async_lattice::runtime::race::{Either, race};
         use tunnel_lattice_core::Error;
 
         let generation = self.generation()?;
-        let _reader = self
-            .readers
-            .acquire()
-            .await
-            .map_err(|_| Error::Disconnected)?;
+        // A queued reader must observe Down even if the current reader
+        // is not polled again. Delayed notifications are rechecked.
+        let _reader = loop {
+            let listener = self.changed.listen();
+            if self.generation().ok() != Some(generation) {
+                return Err(Error::Disconnected);
+            }
+            if let Either::Second(permit) = race(listener.wait(), self.readers.acquire()).await {
+                break permit.map_err(|_| Error::Disconnected)?;
+            }
+        };
         loop {
             let listener = self.changed.listen();
             let wait = {
@@ -455,6 +461,266 @@ fn map_send(error: crate::packet::SendError) -> tunnel_lattice_core::Error {
         SendError::Disconnected => Error::Disconnected,
         SendError::RingFull => Error::Platform(PlatformErrorCode::Windows(111)),
         SendError::Io(error) => crate::observe::io_error(error),
+    }
+}
+
+/// A native Windows TUN provider using an explicitly trusted Wintun DLL.
+///
+/// Loading is separate from opening an interface. The provider shares the
+/// application's existing Async Lattice reactor and starts no packet worker.
+#[cfg(feature = "async")]
+#[derive(Clone)]
+pub struct WindowsBackend {
+    api: Arc<Api>,
+    reactor: async_lattice::native::Reactor,
+}
+
+#[cfg(feature = "async")]
+impl WindowsBackend {
+    /// Loads Wintun 0.14.1 from an absolute DLL path.
+    ///
+    /// # Safety
+    ///
+    /// The caller must trust the DLL, its initialization and termination
+    /// code, its dependencies, and its Wintun ABI. The path alone does not
+    /// constrain dependency search. No interface is opened here.
+    pub unsafe fn with_reactor(
+        reactor: async_lattice::native::Reactor,
+        dll: &Path,
+    ) -> tunnel_lattice_core::Result<Self> {
+        if !dll.is_absolute() {
+            return Err(tunnel_lattice_core::Error::InvalidState);
+        }
+        // SAFETY: the public caller accepts the complete DLL trust contract.
+        let api = unsafe { Api::load(dll) }.map_err(|_| tunnel_lattice_core::Error::DriverUnavailable)?;
+        Ok(Self { api, reactor })
+    }
+}
+
+/// A native Windows TUN device. Packet operations share its Wintun session.
+#[cfg(feature = "async")]
+pub struct WindowsDevice {
+    shared: SharedSession,
+    id: tunnel_lattice_model::DeviceId,
+}
+
+#[cfg(feature = "async")]
+impl tunnel_lattice_platform::DeviceProvider for WindowsBackend {
+    type DeviceConfig = tunnel_lattice_model::DeviceConfig;
+    type Device = WindowsDevice;
+
+    fn open(&self, config: Self::DeviceConfig) -> tunnel_lattice_core::Result<Self::Device> {
+        use tunnel_lattice_core::Error;
+        use tunnel_lattice_model::DeviceKind;
+
+        if config.kind != DeviceKind::Tun {
+            return Err(Error::Unsupported);
+        }
+        if config.mac.is_some() {
+            return Err(Error::InvalidState);
+        }
+        let mtu = config
+            .mtu
+            .map(|mtu| u16::try_from(mtu).map_err(|_| Error::InvalidState))
+            .transpose()?;
+        if mtu.is_some_and(|mtu| mtu < 1280) {
+            return Err(Error::InvalidState);
+        }
+        // Create-only semantics: don't adopt an existing named adapter.
+        // Generated names are process-local unique, and the OS remains
+        // authoritative for collisions with other processes.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let name = config.name.unwrap_or_else(|| {
+            format!(
+                "lattice-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            )
+        });
+        wide_name(&name).map_err(crate::observe::io_error)?;
+        let adapter = Adapter::create(self.api.clone(), &name, "Lattice")
+            .map_err(crate::observe::io_error)?;
+        let observed = adapter.snapshot()?;
+        if observed.name != name {
+            return Err(Error::AlreadyExists);
+        }
+        let managed = ManagedSession::start(adapter.clone(), 0x20_000)
+            .map_err(crate::observe::io_error)?;
+        if let Some(mtu) = mtu {
+            adapter.set_mtu(mtu)?;
+        }
+        Ok(WindowsDevice {
+            shared: SharedSession::new(managed, self.reactor.clone()),
+            id: observed.id,
+        })
+    }
+}
+
+#[cfg(feature = "async")]
+impl tunnel_lattice_platform::CapabilityProvider for WindowsBackend {
+    fn capabilities(&self) -> tunnel_lattice_platform::Capability {
+        use tunnel_lattice_platform::Capability;
+        Capability::DEVICE_MUTATION | Capability::NATIVE_ASYNC
+    }
+}
+
+#[cfg(feature = "async")]
+impl tunnel_lattice_platform::CapabilityProvider for WindowsDevice {
+    fn capabilities(&self) -> tunnel_lattice_platform::Capability {
+        use tunnel_lattice_platform::Capability;
+        Capability::DEVICE_MUTATION | Capability::NATIVE_ASYNC
+    }
+}
+
+#[cfg(feature = "async")]
+impl tunnel_lattice_platform::DeviceObserver for WindowsDevice {
+    type Device = tunnel_lattice_model::Device;
+
+    fn id(&self) -> tunnel_lattice_model::DeviceId {
+        self.id
+    }
+
+    fn snapshot(&self) -> tunnel_lattice_core::Result<Self::Device> {
+        let device = self.shared.snapshot()?;
+        if device.id != self.id {
+            return Err(tunnel_lattice_core::Error::NotFound);
+        }
+        Ok(device)
+    }
+}
+
+#[cfg(feature = "async")]
+impl tunnel_lattice_platform::DeviceMutator for WindowsDevice {
+    type DeviceConfigPatch = tunnel_lattice_model::DeviceConfigPatch;
+
+    fn apply(&self, patch: Self::DeviceConfigPatch) -> tunnel_lattice_core::Result<()> {
+        use tunnel_lattice_core::Error;
+        use tunnel_lattice_model::DesiredAdminState;
+
+        if patch.device_id() != self.id || patch.mac().is_some() {
+            return Err(Error::InvalidState);
+        }
+        let mtu = patch
+            .mtu()
+            .map(|mtu| u16::try_from(mtu).map_err(|_| Error::InvalidState))
+            .transpose()?;
+        if mtu.is_some_and(|mtu| mtu < 1280) {
+            return Err(Error::InvalidState);
+        }
+        let up = match patch.admin_state() {
+            None => None,
+            Some(DesiredAdminState::Up) => Some(true),
+            Some(DesiredAdminState::Down) => Some(false),
+            Some(_) => return Err(Error::Unsupported),
+        };
+        let changed = {
+            let mut state = self.shared.lock();
+            let luid = state.1.adapter.luid().map_err(crate::observe::io_error)?;
+            // SAFETY: the integer view of the initialized LUID.
+            if unsafe { luid.Value } != self.id.value() {
+                return Err(Error::NotFound);
+            }
+            let transition = up.filter(|&up| state.1.session().is_ok() != up);
+            let next = if transition.is_some() {
+                Some(state.0.checked_add(1).ok_or(Error::InvalidState)?)
+            } else {
+                None
+            };
+            let previous = if mtu.is_some() && transition.is_some() {
+                Some(crate::mtu::read(luid)?)
+            } else {
+                None
+            };
+            if let Some(mtu) = mtu {
+                crate::mtu::set(luid, mtu)?;
+            }
+            if let Some(up) = transition
+                && let Err(error) = state.1.set_up(up)
+            {
+                if let Some(previous) = previous {
+                    crate::mtu::restore(luid, previous);
+                }
+                return Err(crate::observe::io_error(error));
+            }
+            if let Some(next) = next {
+                state.0 = next;
+            }
+            next.is_some()
+        };
+        if changed {
+            self.shared.changed.notify();
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "async")]
+impl tunnel_lattice_platform::AsyncPacketIo for WindowsDevice {
+    async fn recv(&self, buf: &mut [u8]) -> tunnel_lattice_core::Result<usize> {
+        self.shared.recv(buf).await
+    }
+
+    async fn send(&self, buf: &[u8]) -> tunnel_lattice_core::Result<usize> {
+        self.shared.send(buf).await
+    }
+}
+
+#[cfg(feature = "async")]
+impl tunnel_lattice_platform::PacketIo for WindowsDevice {
+    fn recv(&self, buf: &mut [u8]) -> tunnel_lattice_core::Result<usize> {
+        use crate::packet::ReceiveError;
+        use std::time::Duration;
+        use tunnel_lattice_core::Error;
+
+        let generation = self.shared.generation()?;
+        // Blocking API: never drive the caller's reactor recursively.
+        // Share admission with async readers; bounded sleep is only for
+        // this explicitly synchronous operation.
+        let _reader = loop {
+            if self.shared.generation().ok() != Some(generation) {
+                return Err(Error::Disconnected);
+            }
+            if let Ok(permit) = self.shared.readers.try_acquire() {
+                break permit;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        loop {
+            {
+                let mut state = self.shared.lock();
+                if state.0 != generation {
+                    return Err(Error::Disconnected);
+                }
+                match state.1.session()?.try_receive_into(buf) {
+                    Err(ReceiveError::NoData) => {}
+                    result => return result.map_err(map_receive),
+                }
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn send(&self, buf: &[u8]) -> tunnel_lattice_core::Result<usize> {
+        use crate::packet::SendError;
+        use std::time::Duration;
+        use tunnel_lattice_core::Error;
+
+        let generation = self.shared.generation()?;
+        let mut backoff = Duration::from_millis(1);
+        loop {
+            {
+                let mut state = self.shared.lock();
+                if state.0 != generation {
+                    return Err(Error::Disconnected);
+                }
+                match state.1.session()?.try_send(buf) {
+                    Err(SendError::RingFull) => {}
+                    result => return result.map_err(map_send),
+                }
+            }
+            std::thread::sleep(backoff);
+            backoff = (backoff * 2).min(Duration::from_millis(8));
+        }
     }
 }
 
