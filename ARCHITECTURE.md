@@ -842,13 +842,14 @@ capability is advertised until real packet and lifecycle tests pass.
 DarwinBackend now dispatches automatically named TUN devices to utun and
 TAP devices to the owned feth/BPF pair. Both implement the same packet,
 observation and mutation traits; only the backend advertises TAP device
-creation. MAC observation and mutation, explicitly requested names and
-hardware multiqueue remain unsupported by this native profile. The
+creation. Explicitly requested names and hardware multiqueue remain unsupported by
+this native profile. The
 privileged facade suite must execute both device kinds. SDK remains pinned
 to the previously verified TUN-only revision pending validation.
 
-Native Darwin TAP MAC observation uses the XNU link-address getter
-(SIOCGIFLLADDR, a private-header ioctl), and mutation uses SIOCSIFLLADDR.
+Native Darwin TAP delegates MAC observation and mutation to
+`link-lattice-backend-darwin`. The canonical address type belongs to
+`link-lattice-model`; Tunnel has no separate MAC value implementation.
 Only the public device endpoint changes MAC; its peer retains its own
 identity. TAP handles advertise MAC_MUTATION and share the model's
 MTU/MAC/admin patch ordering and compensation. Availability of the

@@ -16,6 +16,7 @@ tunnel-lattice-model = { workspace = true, features = ["backend"] }
 tunnel-lattice-platform = { workspace = true, features = ["backend"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+link-lattice-backend-darwin.workspace = true
 libc = "0.2.189"
 async-lattice = { workspace = true, features = ["macos"], optional = true }
 

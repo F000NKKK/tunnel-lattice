@@ -112,7 +112,7 @@ mod native {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let name = self.name(End::Device)?;
-            let mac = observe::mac(name).map_err(map)?;
+            let mac = link_lattice_backend_darwin::mac_address(name).map_err(map)?;
             self.name(End::Device)?;
             Ok(mac)
         }
@@ -124,7 +124,7 @@ mod native {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let name = self.name(End::Device)?;
             self.name(End::Peer)?;
-            observe::set_mac(name, mac).map_err(map)
+            link_lattice_backend_darwin::set_mac_address(name, mac).map_err(map)
         }
 
         pub(crate) fn set_mtu(&self, mtu: u16) -> Result<()> {

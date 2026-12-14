@@ -23,4 +23,5 @@ features = ["backend"]
 backend = []
 
 [dependencies]
+link-lattice-model.workspace = true
 tunnel-lattice-core = { workspace = true }

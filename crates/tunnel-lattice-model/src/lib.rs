@@ -11,9 +11,8 @@
 #[cfg_attr(docsrs, doc(cfg(feature = "backend")))]
 pub mod backend;
 mod device;
-mod mac;
 
 pub use device::{
     AdminState, DesiredAdminState, Device, DeviceConfig, DeviceConfigPatch, DeviceId, DeviceKind,
 };
-pub use mac::MacAddress;
+pub use link_lattice_model::MacAddress;
