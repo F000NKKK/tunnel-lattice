@@ -209,3 +209,12 @@ Full table, method, and reproduction steps:
 
 Licensed under the
 [Mozilla Public License 2.0](https://github.com/F000NKKK/tunnel-lattice/blob/main/LICENSE).
+
+## Native Linux profile
+
+Select `default-features = false, features = ["linux"]` to use the native
+Linux backend without tun-rs. Construct the facade with
+`Tunnel::with_reactor(runtime.handle().reactor().clone())` using the caller's
+Async Lattice runtime. Opening the device is privileged and synchronous;
+packet receive/send and packet streams use native readiness. The current
+macOS and Windows profiles still select the synchronous tun-rs backend.

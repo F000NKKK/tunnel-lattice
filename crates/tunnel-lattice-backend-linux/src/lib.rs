@@ -6,8 +6,8 @@
 //! as `tunnel-lattice-backend-tunrs`, selectable alongside it.
 //!
 //! **Status: in development.** The native device core is available directly
-//! from this backend crate; the facade does not yet select it. Async I/O
-//! uses the application-owned Async Lattice reactor.
+//! from this crate or through the facade's Linux platform feature. Async
+//! I/O uses the application-owned Async Lattice reactor.
 //!
 //! The whole crate is Linux-only: on every other target it compiles to an
 //! empty crate with no dependencies beyond the workspace crates, so a

@@ -5,21 +5,27 @@
 //! feature) to open a device:
 //!
 //! ```no_run
-//! use tunnel_lattice::{DeviceConfig, DeviceKind, Result, Tunnel};
-//!
+//! # fn main() -> tunnel_lattice::Result<()> {
 //! # #[cfg(feature = "tun-rs")]
-//! fn main() -> Result<()> {
-//!     let tunnel = Tunnel::connect();
-//!     let device = tunnel.open(DeviceConfig::new(DeviceKind::Tun).with_mtu(1500))?;
-//!     // Fits one packet at the current MTU; a larger packet is reported as
-//!     // `Error::BufferTooSmall`, never truncated.
-//!     let mut buf = vec![0u8; device.snapshot()?.recv_buffer_len()];
-//!     let len = device.recv(&mut buf)?;
-//!     println!("{} bytes", len);
-//!     Ok(())
-//! }
+//! # {
+//! use tunnel_lattice::{DeviceConfig, DeviceKind, Tunnel};
+//!
+//! let tunnel = Tunnel::connect();
+//! let device = tunnel.open(DeviceConfig::new(DeviceKind::Tun).with_mtu(1500))?;
+//! // Fits one packet at the current MTU; oversized packets are rejected.
+//! let mut buf = vec![0u8; device.snapshot()?.recv_buffer_len()];
+//! let len = device.recv(&mut buf)?;
+//! println!("{} bytes", len);
+//! # }
+//! # Ok(())
+//! # }
 //! ```
 //!
+//! For the native Linux backend select `default-features = false` and
+//! `features = ["linux"]`. Supply the reactor from the application's
+//! Async Lattice runtime (rather than creating a second driver).
+//!
+
 //! This crate carries no OS-addressing responsibility — it creates and
 //! configures the virtual interface and transfers packets on it; IP address
 //! assignment on the resulting interface is `net-lattice`'s job (see the
@@ -29,7 +35,7 @@
 //!
 //! - `linux`: selects the native Linux TUN/TAP backend and Async Lattice.
 //!   Use `Tunnel::with_reactor(runtime.handle().reactor().clone())`.
-//!   No tun-rs or external runtime is required in this feature profile.
+//!   With defaults disabled, no tun-rs or external runtime is required.
 //! - `tun-rs` (default): selects `tunnel-lattice-backend-tunrs`,
 //!   implemented on top of the cross-platform `tun-rs` crate. This is a
 //!   Cargo feature rather than a `target_os` cfg gate so a future
