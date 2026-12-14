@@ -367,7 +367,11 @@ impl SharedSession {
         use tunnel_lattice_core::Error;
 
         let generation = self.generation()?;
-        let _reader = self.readers.acquire().await.map_err(|_| Error::Disconnected)?;
+        let _reader = self
+            .readers
+            .acquire()
+            .await
+            .map_err(|_| Error::Disconnected)?;
         loop {
             let listener = self.changed.listen();
             let wait = {
@@ -564,7 +568,6 @@ mod tests {
             reactor.clone(),
         );
         let before = device.snapshot().unwrap();
-        let mut first_buf = vec![0; 65535];
         let mut second_buf = vec![0; 65535];
         let mut cx = Context::from_waker(Waker::noop());
         // Drain any startup traffic until the first reader is genuinely
@@ -572,7 +575,10 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut first = loop {
             assert!(Instant::now() < deadline);
-            let mut read = Box::pin(device.recv(&mut first_buf));
+            let mut read = Box::pin(async {
+                let mut packet = vec![0; 65535];
+                device.recv(&mut packet).await
+            });
             match read.as_mut().poll(&mut cx) {
                 Poll::Pending => break read,
                 Poll::Ready(Ok(_)) => {}
