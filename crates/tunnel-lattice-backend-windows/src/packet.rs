@@ -174,6 +174,27 @@ impl<A: PacketApi> Session<A> {
             }
         }
     }
+
+    /// Commits a contiguous prefix. Only the first packet may wait for
+    /// capacity; once it is sent, return all immediate progress without
+    /// yielding or waiting on a later packet.
+    pub(crate) async fn send_batch_until(
+        &self,
+        packets: &[&[u8]],
+        clock: &impl async_lattice::runtime::timer::Clock,
+        deadline: std::time::Instant,
+    ) -> Result<usize, SendError> {
+        let Some((first, rest)) = packets.split_first() else {
+            return Ok(0);
+        };
+        self.send_until(first, clock, deadline).await?;
+        for (index, packet) in rest.iter().enumerate() {
+            if clock.now() >= deadline || self.try_send(packet).is_err() {
+                return Ok(index + 1);
+            }
+        }
+        Ok(packets.len())
+    }
 }
 
 #[cfg(test)]
@@ -190,6 +211,8 @@ mod tests {
         committed: Vec<Vec<u8>>,
         receive_error: Option<i32>,
         allocate_error: Option<i32>,
+        send_slots: Option<usize>,
+        allocation_attempts: usize,
     }
 
     struct Fake(Mutex<State>);
@@ -221,8 +244,15 @@ mod tests {
         }
         unsafe fn allocate(&self, _: NonNull<c_void>, len: u32) -> io::Result<NonNull<u8>> {
             let mut state = self.0.lock().unwrap();
+            state.allocation_attempts += 1;
             if let Some(code) = state.allocate_error {
                 return Err(io::Error::from_raw_os_error(code));
+            }
+            if let Some(slots) = &mut state.send_slots {
+                if *slots == 0 {
+                    return Err(io::Error::from_raw_os_error(ERROR_BUFFER_OVERFLOW));
+                }
+                *slots -= 1;
             }
             state.outgoing = vec![0; len as usize].into_boxed_slice();
             Ok(NonNull::new(state.outgoing.as_mut_ptr()).unwrap())
@@ -243,6 +273,8 @@ mod tests {
             committed: Vec::new(),
             receive_error: None,
             allocate_error: None,
+            send_slots: None,
+            allocation_attempts: 0,
         })));
         let handle = NonNull::dangling();
         // SAFETY: fake methods do not dereference these sentinel handles.
@@ -473,6 +505,99 @@ mod tests {
             api.0.lock().unwrap().allocate_error = None;
             assert_eq!(session.try_send(&[3]).unwrap(), 1);
             assert_eq!(api.0.lock().unwrap().committed, [vec![3]]);
+        }
+
+        #[test]
+        fn batch_waits_for_the_first_slot_but_returns_partial_progress_without_waiting_again() {
+            let (api, session) = fixture(vec![]);
+            api.0.lock().unwrap().send_slots = Some(0);
+            let clock = TestClock::new();
+            let wake = clock.now() + Duration::from_millis(1);
+            let deadline = clock.now() + Duration::from_secs(1);
+            let packets: [&[u8]; 3] = [&[1], &[2, 3], &[4, 5, 6]];
+            let mut cx = Context::from_waker(Waker::noop());
+            let mut send = Box::pin(session.send_batch_until(&packets, &clock, deadline));
+            assert!(send.as_mut().poll(&mut cx).is_pending());
+            assert!(api.0.lock().unwrap().committed.is_empty());
+
+            api.0.lock().unwrap().send_slots = Some(1);
+            clock.advance_to(wake);
+            assert!(matches!(send.as_mut().poll(&mut cx), Poll::Ready(Ok(1))));
+            assert_eq!(*clock.waited.lock().unwrap(), [wake]);
+            assert_eq!(api.0.lock().unwrap().committed, [vec![1]]);
+
+            api.0.lock().unwrap().send_slots = Some(2);
+            let mut rest = Box::pin(session.send_batch_until(&packets[1..], &clock, deadline));
+            assert!(matches!(rest.as_mut().poll(&mut cx), Poll::Ready(Ok(2))));
+            let state = api.0.lock().unwrap();
+            assert_eq!(state.committed, [vec![1], vec![2, 3], vec![4, 5, 6]]);
+            assert_eq!(state.allocation_attempts, 5);
+        }
+
+        #[test]
+        fn empty_batch_is_a_no_op_and_invalid_suffix_reports_only_committed_prefix() {
+            let (api, session) = fixture(vec![]);
+            let clock = TestClock::new();
+            let deadline = clock.now() + Duration::from_secs(1);
+            let mut cx = Context::from_waker(Waker::noop());
+            let mut empty = Box::pin(session.send_batch_until(&[], &clock, clock.now()));
+            assert!(matches!(empty.as_mut().poll(&mut cx), Poll::Ready(Ok(0))));
+            assert_eq!(api.0.lock().unwrap().allocation_attempts, 0);
+
+            let big = vec![0; MAX_PACKET + 1];
+            let packets: [&[u8]; 3] = [&[7], &big, &[9]];
+            let mut send = Box::pin(session.send_batch_until(&packets, &clock, deadline));
+            assert!(matches!(send.as_mut().poll(&mut cx), Poll::Ready(Ok(1))));
+            let mut rest = Box::pin(session.send_batch_until(&packets[1..], &clock, deadline));
+            assert!(matches!(
+                rest.as_mut().poll(&mut cx),
+                Poll::Ready(Err(SendError::InvalidPacketLength))
+            ));
+            assert!(clock.waited.lock().unwrap().is_empty());
+            let state = api.0.lock().unwrap();
+            assert_eq!(state.committed, [vec![7]]);
+            assert_eq!(state.allocation_attempts, 1);
+        }
+
+        #[test]
+        fn a_deadline_crossed_after_the_first_commit_leaves_the_suffix_untouched() {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+
+            struct EndsAfterFirstAttempt {
+                start: Instant,
+                deadline: Instant,
+                samples: AtomicUsize,
+            }
+
+            impl Clock for EndsAfterFirstAttempt {
+                fn now(&self) -> Instant {
+                    if self.samples.fetch_add(1, Ordering::Relaxed) == 0 {
+                        self.start
+                    } else {
+                        self.deadline
+                    }
+                }
+
+                async fn sleep_until(&self, _: Instant) {
+                    panic!("ring capacity was available");
+                }
+            }
+
+            let (api, session) = fixture(vec![]);
+            let start = Instant::now();
+            let deadline = start + Duration::from_secs(1);
+            let clock = EndsAfterFirstAttempt {
+                start,
+                deadline,
+                samples: AtomicUsize::new(0),
+            };
+            let packets: [&[u8]; 2] = [&[5], &[8]];
+            let mut cx = Context::from_waker(Waker::noop());
+            let mut send = Box::pin(session.send_batch_until(&packets, &clock, deadline));
+            assert!(matches!(send.as_mut().poll(&mut cx), Poll::Ready(Ok(1))));
+            let state = api.0.lock().unwrap();
+            assert_eq!(state.committed, [vec![5]]);
+            assert_eq!(state.allocation_attempts, 1);
         }
     }
 }
