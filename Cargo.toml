@@ -21,7 +21,7 @@ link-lattice-backend-linux = { git = "https://github.com/F000NKKK/link-lattice",
 link-lattice-model = { git = "https://github.com/F000NKKK/link-lattice", rev = "4dc9529074f96a2746fc1dd530890e8ab82c684a", version = "0.1.0" }
 link-lattice-backend-darwin = { git = "https://github.com/F000NKKK/link-lattice", rev = "4dc9529074f96a2746fc1dd530890e8ab82c684a", version = "0.1.0" }
 # Temporary exact revision until the shared waker API is published.
-async-lattice = { git = "https://github.com/F000NKKK/async-lattice", rev = "2f34e00f7d6f71b65dc39f36cfaba5f54efcbcf5", version = "0.1.0" }
+async-lattice = { git = "https://github.com/F000NKKK/async-lattice", rev = "026dd0ff34c9454ed79ed13929077bf907820528", version = "0.1.0" }
 tunnel-lattice-core = { path = "crates/tunnel-lattice-core", version = "0.7.0" }
 tunnel-lattice-model = { path = "crates/tunnel-lattice-model", version = "0.7.0" }
 tunnel-lattice-platform = { path = "crates/tunnel-lattice-platform", version = "0.7.0" }
