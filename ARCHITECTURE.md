@@ -762,3 +762,9 @@ allocation survives a wait or cancellation. Concurrent receive semantics,
 native device configuration, TAP and public facade integration remain
 incomplete. The SDK remains on its
 previous coherent dependency revisions pending native CI validation.
+
+The Windows control plane now reads the adapter LUID from Wintun and
+queries the actual interface alias, MTU and operational state via IP Helper
+`GetIfEntry2`. Identity is the nonzero LUID, not a hash or a mutable interface
+index. Native observation does not mutate addresses, routes or interface
+state. Public device construction and MTU/admin mutation remain pending.

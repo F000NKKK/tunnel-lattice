@@ -348,6 +348,16 @@ jobs:
           echo "$PWD\wintun\wintun\bin\amd64" | Out-File -FilePath $env:GITHUB_PATH -Append
           echo "WINTUN_TEST_DLL=$PWD\wintun\wintun\bin\amd64\wintun.dll" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      - name: Native Windows Wintun identity and observation
+        if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/native-wintun-observe.log"
+          cargo test -p tunnel-lattice-backend-windows --features async --lib -- --ignored --exact wintun::tests::real_adapter_snapshot_uses_native_luid_and_alias --test-threads=1 2>&1 | tee "$log"
+          grep -Eq '^test result: ok\. 1 passed;' "$log"
+
       - name: Native Windows Wintun session event cancellation
         if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
         shell: bash

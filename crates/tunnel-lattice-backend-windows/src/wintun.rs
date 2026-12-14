@@ -8,6 +8,7 @@ use std::ptr::{self, NonNull};
 use std::sync::Arc;
 
 use libloading::Library;
+use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 
 use crate::contract::{valid_ring_capacity, wide_name};
 use crate::lifecycle::{Adapter, Lifecycle, Session};
@@ -17,6 +18,7 @@ type CreateAdapter =
     unsafe extern "system" fn(*const u16, *const u16, *const c_void) -> *mut c_void;
 type OpenAdapter = unsafe extern "system" fn(*const u16) -> *mut c_void;
 type CloseAdapter = unsafe extern "system" fn(*mut c_void);
+type GetAdapterLuid = unsafe extern "system" fn(*mut c_void, *mut NET_LUID_LH);
 type StartSession = unsafe extern "system" fn(*mut c_void, u32) -> *mut c_void;
 type EndSession = unsafe extern "system" fn(*mut c_void);
 type GetReadWaitEvent = unsafe extern "system" fn(*mut c_void) -> *mut c_void;
@@ -30,6 +32,7 @@ struct Api {
     create_adapter: CreateAdapter,
     open_adapter: OpenAdapter,
     close_adapter: CloseAdapter,
+    get_adapter_luid: GetAdapterLuid,
     start_session: StartSession,
     end_session: EndSession,
     get_read_wait_event: GetReadWaitEvent,
@@ -71,6 +74,9 @@ impl Api {
                     .map_err(io::Error::other)?,
                 close_adapter: *library
                     .get(b"WintunCloseAdapter\0")
+                    .map_err(io::Error::other)?,
+                get_adapter_luid: *library
+                    .get(b"WintunGetAdapterLUID\0")
                     .map_err(io::Error::other)?,
                 start_session: *library
                     .get(b"WintunStartSession\0")
@@ -142,6 +148,22 @@ impl Lifecycle for Api {
 // opening an existing adapter does not itself create one. Callers must not
 // assume the two acquisition paths have identical lifecycle effects.
 impl Adapter<Api> {
+    fn luid(&self) -> io::Result<NET_LUID_LH> {
+        // SAFETY: NET_LUID_LH is an integer union; zero is a valid initializer.
+        let mut luid: NET_LUID_LH = unsafe { std::mem::zeroed() };
+        // SAFETY: the live adapter and writable LUID outlive the call.
+        unsafe { (self.api.get_adapter_luid)(self.handle.as_ptr(), &mut luid) };
+        // SAFETY: Value is the integer view of the initialized union.
+        if unsafe { luid.Value } == 0 {
+            return Err(io::Error::other("Wintun returned a zero interface LUID"));
+        }
+        Ok(luid)
+    }
+
+    fn snapshot(&self) -> tunnel_lattice_core::Result<tunnel_lattice_model::Device> {
+        crate::observe::snapshot(self.luid().map_err(crate::observe::io_error)?)
+    }
+
     fn create(api: Arc<Api>, name: &str, tunnel_type: &str) -> io::Result<Arc<Self>> {
         let name = wide_name(name)?;
         let tunnel_type = wide_name(tunnel_type)?;
@@ -228,6 +250,27 @@ impl Session<Api> {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    #[ignore = "requires Wintun 0.14.1 DLL and Windows administrator privileges"]
+    fn real_adapter_snapshot_uses_native_luid_and_alias() {
+        let path = std::env::var_os("WINTUN_TEST_DLL").expect("absolute path to trusted CI DLL");
+        // SAFETY: CI explicitly downloads the pinned official Wintun DLL.
+        let api = unsafe { Api::load(Path::new(&path)) }.unwrap();
+        let name = format!("lattice-observe-{}", std::process::id());
+        let adapter = Adapter::create(api, &name, "Lattice").unwrap();
+        let before = adapter.snapshot().unwrap();
+        assert_eq!(before.name, name);
+        assert!(before.mtu > 0);
+        assert_ne!(before.id.value(), 0);
+        assert_eq!(before.kind, tunnel_lattice_model::DeviceKind::Tun);
+        let session = Session::start(adapter.clone(), 0x20_000).unwrap();
+        let during = adapter.snapshot().unwrap();
+        assert_eq!(during.id, before.id);
+        assert_eq!(during.name, before.name);
+        drop(session);
+        assert_eq!(adapter.snapshot().unwrap().id, before.id);
+    }
 
     #[test]
     #[ignore = "requires Wintun 0.14.1 DLL and Windows administrator privileges"]
