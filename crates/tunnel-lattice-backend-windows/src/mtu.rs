@@ -107,12 +107,19 @@ mod native {
             // so other settings are not restored from an old snapshot.
             let mut row = self.row(family)?;
             row.NlMtu = mtu;
+            // Windows documents that IPv4 SitePrefixLength must be zero,
+            // even when the row returned by GetIpInterfaceEntry differs.
+            if family == Family::V4 {
+                row.SitePrefixLength = 0;
+            }
             // SAFETY: row contains a live IP interface key and valid fields.
             let status = unsafe { SetIpInterfaceEntry(&mut row) };
             if status != 0 {
-                return Err(crate::observe::io_error(std::io::Error::from_raw_os_error(
-                    status as i32,
-                )));
+                return Err(match status {
+                    5 => Error::PermissionDenied,
+                    2 | 1168 => Error::NotFound,
+                    code => Error::Platform(tunnel_lattice_core::PlatformErrorCode::Windows(code)),
+                });
             }
             Ok(())
         }
