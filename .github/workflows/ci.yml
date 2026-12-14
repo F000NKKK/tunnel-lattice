@@ -563,8 +563,7 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/native-darwin-bpf.log"
-          cargo test -p tunnel-lattice-backend-darwin --features async --lib --no-run
-          sudo "$(find target/debug/deps -maxdepth 1 -type f -perm -111 -name 'tunnel_lattice_backend_darwin-*' | head -n 1)" --ignored --exact bpf_io::tests::real_feth_bpf_transfers_frames_without_echo --test-threads=1 2>&1 | tee "$log"
+          sudo env "PATH=$PATH" "HOME=$HOME" cargo test -p tunnel-lattice-backend-darwin --features async --lib -- --ignored --exact bpf_io::tests::real_feth_bpf_transfers_frames_without_echo --test-threads=1 2>&1 | tee "$log"
           grep -Eq '^test result: ok\. 1 passed;' "$log"
 
       - name: Native Darwin backend real-device tests
