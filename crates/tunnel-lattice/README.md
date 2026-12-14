@@ -216,5 +216,6 @@ Select `default-features = false, features = ["linux"]` to use the native
 Linux backend without tun-rs. Construct the facade with
 `Tunnel::with_reactor(runtime.handle().reactor().clone())` using the caller's
 Async Lattice runtime. Opening the device is privileged and synchronous;
-packet receive/send and packet streams use native readiness. The current
-macOS and Windows profiles still select the synchronous tun-rs backend.
+packet receive/send and packet streams use native readiness. The macOS profile now selects native utun, with automatic names and
+optional initial MTU; TAP is not yet supported. Windows still selects
+the synchronous tun-rs backend.

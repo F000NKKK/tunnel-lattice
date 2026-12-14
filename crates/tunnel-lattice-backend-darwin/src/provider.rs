@@ -134,9 +134,13 @@ impl DarwinBackend {
     #[cfg(test)]
     fn test_backend() -> Self {
         #[cfg(feature = "async")]
-        return Self::with_reactor(async_lattice::native::Reactor::new().unwrap());
+        {
+            Self::with_reactor(async_lattice::native::Reactor::new().unwrap())
+        }
         #[cfg(not(feature = "async"))]
-        Self::new()
+        {
+            Self::new()
+        }
     }
 }
 
