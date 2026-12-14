@@ -756,7 +756,9 @@ uses the native OS thread pool for event notifications only; tasks run
 on its application-owned driver. Each wait duplicates the HANDLE,
 so cancellation never closes the original session event. The current
 private receive method restricts a session to one active reader and
-retries packet receive after each notification. Send-ring-full handling,
-concurrent receive semantics, native device configuration, TAP and
-public facade integration remain incomplete. The SDK remains on its
+retries packet receive after each notification. A full send ring uses a
+bounded Async Lattice timer backoff under the caller's deadline; no packet
+allocation survives a wait or cancellation. Concurrent receive semantics,
+native device configuration, TAP and public facade integration remain
+incomplete. The SDK remains on its
 previous coherent dependency revisions pending native CI validation.

@@ -11,6 +11,9 @@ publish = false
 [features]
 async = ["dep:async-lattice"]
 
+[dependencies]
+async-lattice = { workspace = true, optional = true }
+
 [target.'cfg(windows)'.dependencies]
 async-lattice = { workspace = true, features = ["windows"], optional = true }
 libloading = "0.9.1"

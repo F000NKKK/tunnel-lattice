@@ -1,7 +1,7 @@
 //! Nonblocking Wintun packet operations and receive-buffer ownership.
 //!
-//! This module does not wait on the read event and has no async cancellation
-//! contract. Send allocation, copy and commit are one synchronous operation:
+//! This module does not wait on the read event. Async sends only wait when no
+//! send slot was allocated. Allocation, copy and commit stay synchronous:
 //! Wintun has no API to abandon a successfully allocated send packet.
 
 use std::ffi::c_void;
@@ -137,6 +137,42 @@ impl<A: PacketApi> Session<A> {
             self.api().commit(self.handle(), ptr);
         }
         Ok(packet.len())
+    }
+}
+
+#[cfg(feature = "async")]
+impl<A: PacketApi> Session<A> {
+    /// Retries only a full ring, under the caller's absolute deadline.
+    ///
+    /// The Wintun read event does not indicate send capacity. A bounded
+    /// timer backoff avoids spinning on a full ring. No allocation is held
+    /// across the wait: dropping the future cannot commit a queued packet.
+    pub(crate) async fn send_until(
+        &self,
+        packet: &[u8],
+        clock: &impl async_lattice::runtime::timer::Clock,
+        deadline: std::time::Instant,
+    ) -> Result<usize, SendError> {
+        use std::time::Duration;
+
+        const MAX_BACKOFF: Duration = Duration::from_millis(8);
+        let mut backoff = Duration::from_millis(1);
+        loop {
+            let now = clock.now();
+            if now >= deadline {
+                return Err(SendError::Io(io::ErrorKind::TimedOut.into()));
+            }
+            match self.try_send(packet) {
+                Err(SendError::RingFull) => {
+                    let wake = now
+                        .checked_add(backoff)
+                        .map_or(deadline, |at| at.min(deadline));
+                    clock.sleep_until(wake).await;
+                    backoff = (backoff * 2).min(MAX_BACKOFF);
+                }
+                result => return result,
+            }
+        }
     }
 }
 
@@ -322,5 +358,121 @@ mod tests {
             Err(SendError::InvalidPacketLength)
         ));
         assert_eq!(api.0.lock().unwrap().committed, [vec![3, 2, 1]]);
+    }
+
+    #[cfg(feature = "async")]
+    mod async_send_tests {
+        use super::*;
+        use async_lattice::runtime::timer::Clock;
+        use std::{
+            future::{Future, poll_fn},
+            sync::Mutex,
+            task::{Context, Poll, Waker},
+            time::{Duration, Instant},
+        };
+
+        struct TestClock {
+            now: Mutex<Instant>,
+            waited: Mutex<Vec<Instant>>,
+        }
+
+        impl TestClock {
+            fn new() -> Self {
+                Self {
+                    now: Mutex::new(Instant::now()),
+                    waited: Mutex::new(Vec::new()),
+                }
+            }
+
+            fn advance_to(&self, now: Instant) {
+                *self.now.lock().unwrap() = now;
+            }
+        }
+
+        impl Clock for TestClock {
+            fn now(&self) -> Instant {
+                *self.now.lock().unwrap()
+            }
+
+            async fn sleep_until(&self, deadline: Instant) {
+                self.waited.lock().unwrap().push(deadline);
+                poll_fn(|_| {
+                    if self.now() < deadline {
+                        Poll::Pending
+                    } else {
+                        Poll::Ready(())
+                    }
+                })
+                .await;
+            }
+        }
+
+        #[test]
+        fn waits_on_a_full_ring_then_commits_the_packet_exactly_once() {
+            let (api, session) = fixture(vec![]);
+            api.0.lock().unwrap().allocate_error = Some(ERROR_BUFFER_OVERFLOW);
+            let clock = TestClock::new();
+            let start = clock.now();
+            let mut send =
+                Box::pin(session.send_until(&[2, 4], &clock, start + Duration::from_secs(1)));
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(send.as_mut().poll(&mut cx).is_pending());
+            assert_eq!(
+                *clock.waited.lock().unwrap(),
+                [start + Duration::from_millis(1)]
+            );
+            assert!(api.0.lock().unwrap().committed.is_empty());
+            api.0.lock().unwrap().allocate_error = None;
+            clock.advance_to(start + Duration::from_millis(1));
+            assert!(matches!(send.as_mut().poll(&mut cx), Poll::Ready(Ok(2))));
+            assert_eq!(api.0.lock().unwrap().committed, [vec![2, 4]]);
+        }
+
+        #[test]
+        fn clamps_backoff_and_does_not_allocate_when_the_deadline_expires() {
+            let (api, session) = fixture(vec![]);
+            api.0.lock().unwrap().allocate_error = Some(ERROR_BUFFER_OVERFLOW);
+            let clock = TestClock::new();
+            let start = clock.now();
+            let deadline = start + Duration::from_millis(26);
+            let mut send = Box::pin(session.send_until(&[7], &clock, deadline));
+            let mut cx = Context::from_waker(Waker::noop());
+            for millis in [0, 1, 3, 7, 15, 23] {
+                clock.advance_to(start + Duration::from_millis(millis));
+                assert!(send.as_mut().poll(&mut cx).is_pending());
+            }
+            let expected = [1, 3, 7, 15, 23, 26].map(|ms| start + Duration::from_millis(ms));
+            assert_eq!(*clock.waited.lock().unwrap(), expected);
+            api.0.lock().unwrap().allocate_error = None;
+            clock.advance_to(deadline);
+            assert!(matches!(
+                send.as_mut().poll(&mut cx),
+                Poll::Ready(Err(SendError::Io(error))) if error.kind() == io::ErrorKind::TimedOut
+            ));
+            assert!(api.0.lock().unwrap().committed.is_empty());
+        }
+
+        #[test]
+        fn cancelled_wait_does_not_commit_and_disconnect_is_never_retried() {
+            let (api, session) = fixture(vec![]);
+            api.0.lock().unwrap().allocate_error = Some(ERROR_BUFFER_OVERFLOW);
+            let clock = TestClock::new();
+            let deadline = clock.now() + Duration::from_secs(1);
+            let mut send = Box::pin(session.send_until(&[1], &clock, deadline));
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(send.as_mut().poll(&mut cx).is_pending());
+            drop(send);
+            api.0.lock().unwrap().allocate_error = Some(ERROR_HANDLE_EOF);
+            let mut send = Box::pin(session.send_until(&[9], &clock, deadline));
+            assert!(matches!(
+                send.as_mut().poll(&mut cx),
+                Poll::Ready(Err(SendError::Disconnected))
+            ));
+            assert_eq!(clock.waited.lock().unwrap().len(), 1);
+            assert!(api.0.lock().unwrap().committed.is_empty());
+            api.0.lock().unwrap().allocate_error = None;
+            assert_eq!(session.try_send(&[3]).unwrap(), 1);
+            assert_eq!(api.0.lock().unwrap().committed, [vec![3]]);
+        }
     }
 }
