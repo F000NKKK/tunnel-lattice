@@ -290,6 +290,9 @@ impl ManagedSession {
 }
 
 #[cfg(all(test, feature = "async"))]
+mod traffic_test;
+
+#[cfg(all(test, feature = "async"))]
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};

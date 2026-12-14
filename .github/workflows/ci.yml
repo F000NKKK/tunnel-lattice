@@ -388,6 +388,16 @@ jobs:
           cargo test -p tunnel-lattice-backend-windows --features async --lib -- --ignored --exact wintun::tests::real_session_read_event_can_be_cancelled_and_rearmed --test-threads=1 2>&1 | tee "$log"
           grep -Eq '^test result: ok\. 1 passed;' "$log"
 
+      - name: Native Windows UDP traffic through the Wintun receive ring
+        if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/native-wintun-traffic.log"
+          cargo test -p tunnel-lattice-backend-windows --features async --lib -- --ignored --exact wintun::traffic_test::real_udp_datagram_reaches_native_wintun_read_ring --test-threads=1 2>&1 | tee "$log"
+          grep -Eq '^test result: ok\. 1 passed;' "$log"
+
       # Stages (does not install) the tap-windows6 `tap0901` driver package
       # in the driver store. tun-rs's TAP open, and the backend's host-level
       # driver lookup, search the store for a compatible driver with
