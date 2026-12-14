@@ -142,6 +142,14 @@ pub(crate) struct FethPair {
 }
 
 impl FethPair {
+    pub(crate) fn device_name(&self) -> &CStr {
+        self.device.name()
+    }
+
+    pub(crate) fn peer_name(&self) -> &CStr {
+        self.peer.name()
+    }
+
     pub(crate) fn create() -> io::Result<Self> {
         let control = Arc::new(control_socket()?);
         let device = Feth::create(Arc::clone(&control))?;

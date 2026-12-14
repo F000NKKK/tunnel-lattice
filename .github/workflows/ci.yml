@@ -153,6 +153,13 @@ jobs:
             exit 1
           fi
 
+      - name: Check native Darwin BPF I/O
+        if: matrix.os == 'macos-latest' && matrix.features.name == 'default'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo clippy -p tunnel-lattice-backend-darwin --features async --all-targets -- -D warnings
+
       - name: Test Darwin packet readiness without external runtimes
         if: matrix.os != 'windows-latest' && matrix.features.name == 'default'
         shell: bash
@@ -547,6 +554,17 @@ jobs:
           set -o pipefail
           log="$RUNNER_TEMP/native-linux-facade-tests.log"
           sudo env "PATH=$PATH" "HOME=$HOME" cargo test -p tunnel-lattice --no-default-features --features linux --lib -- --ignored native_linux_facade_tests:: --test-threads=1 2>&1 | tee "$log"
+          grep -Eq '^test result: ok\. 1 passed;' "$log"
+
+      - name: Native Darwin BPF Ethernet round trip
+        if: matrix.os == 'macos-latest' && matrix.features.name == 'default'
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/native-darwin-bpf.log"
+          cargo test -p tunnel-lattice-backend-darwin --features async --lib --no-run
+          sudo "$(find target/debug/deps -maxdepth 1 -type f -perm -111 -name 'tunnel_lattice_backend_darwin-*' | head -n 1)" --ignored --exact bpf_io::tests::real_feth_bpf_transfers_frames_without_echo --test-threads=1 2>&1 | tee "$log"
           grep -Eq '^test result: ok\. 1 passed;' "$log"
 
       - name: Native Darwin backend real-device tests

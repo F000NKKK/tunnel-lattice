@@ -28,6 +28,11 @@ impl<'a> Frames<'a> {
         Self { remaining: bytes }
     }
 
+    /// Bytes not yet consumed by the iterator.
+    pub(crate) fn remaining_len(&self) -> usize {
+        self.remaining.len()
+    }
+
     fn next_record(&mut self) -> Result<&'a [u8], FrameError> {
         let data = self.remaining;
         if data.len() < HEADER_FIELDS_LEN {

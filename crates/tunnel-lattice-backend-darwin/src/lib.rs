@@ -7,6 +7,10 @@
 mod bpf_frame;
 
 #[cfg(target_os = "macos")]
+#[allow(dead_code)] // Private TAP packet I/O before provider integration.
+mod bpf_io;
+
+#[cfg(target_os = "macos")]
 #[allow(dead_code)] // TAP lifecycle is not wired up to the provider yet.
 mod feth;
 

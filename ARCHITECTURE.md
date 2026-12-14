@@ -818,3 +818,12 @@ or create; the driver result and returned alias remain authoritative.
 Synchronous receive now blocks on a duplicated native event handle, with
 a 25 ms bound to recheck the session generation after a transition.
 Only synchronous reader admission and send-ring backpressure use sleeps.
+
+The private Darwin TAP data plane opens a nonblocking, close-on-exec BPF
+character device on a feth peer. It negotiates the buffer length, requires
+Ethernet framing, enables immediate reads and complete supplied headers,
+and disables sent-frame capture. A mutex owns unread records from a kernel
+read across calls, including oversized/truncated capture errors. Async
+operations register duplicate descriptors with Async Lattice kqueue only
+when needed. No packet is removed and held across an await. Public TAP
+provider and paired-interface configuration remain pending.
