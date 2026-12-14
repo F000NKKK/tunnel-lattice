@@ -104,7 +104,9 @@ mod tests {
         {
             let mut receive = std::pin::pin!(queue.recv(device.as_fd(), &mut first));
             assert!(matches!(
-                receive.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+                receive
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop())),
                 Poll::Pending
             ));
         }
@@ -152,10 +154,12 @@ mod tests {
             .driver()
             .block_on_until(
                 Instant::now() + Duration::from_secs(2),
-                async_lattice::join!(
-                    queue.recv(device.as_fd(), &mut first),
-                    queue.recv(device.as_fd(), &mut second)
-                ),
+                async {
+                    async_lattice::join!(
+                        queue.recv(device.as_fd(), &mut first),
+                        queue.recv(device.as_fd(), &mut second)
+                    )
+                },
             )
             .unwrap();
         writer.join().unwrap();
