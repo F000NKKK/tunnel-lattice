@@ -11,7 +11,7 @@ use libloading::Library;
 use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 
 use crate::contract::{valid_ring_capacity, wide_name};
-use crate::lifecycle::{Adapter, Lifecycle, Session};
+use crate::lifecycle::{Adapter, Lifecycle, Session, SessionSlot};
 use crate::packet::PacketApi;
 
 type CreateAdapter =
@@ -253,6 +253,42 @@ impl Session<Api> {
     }
 }
 
+/// Keeps adapter identity alive independently of the running ring session.
+/// All transitions require exclusive access. An eventual public provider
+/// must coordinate them with pending packet operations before exposing
+/// shared device handles.
+struct ManagedSession {
+    session: SessionSlot<Session<Api>>,
+    adapter: Arc<Adapter<Api>>,
+    capacity: u32,
+}
+
+impl ManagedSession {
+    fn start(adapter: Arc<Adapter<Api>>, capacity: u32) -> io::Result<Self> {
+        let session = Session::start(adapter.clone(), capacity)?;
+        Ok(Self {
+            session: SessionSlot::new(session),
+            adapter,
+            capacity,
+        })
+    }
+
+    fn set_up(&mut self, up: bool) -> io::Result<()> {
+        self.session
+            .set_up(up, || Session::start(self.adapter.clone(), self.capacity))
+    }
+
+    fn session(&mut self) -> tunnel_lattice_core::Result<&mut Session<Api>> {
+        self.session
+            .get_mut()
+            .ok_or(tunnel_lattice_core::Error::InvalidState)
+    }
+
+    fn snapshot(&self) -> tunnel_lattice_core::Result<tunnel_lattice_model::Device> {
+        self.adapter.snapshot()
+    }
+}
+
 #[cfg(all(test, feature = "async"))]
 mod tests {
     use super::*;
@@ -299,6 +335,47 @@ mod tests {
             assert_eq!(after.id, before.id);
             assert_eq!(after.name, before.name);
             assert_eq!(after.mtu, u32::from(mtu));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires Wintun 0.14.1 DLL and Windows administrator privileges"]
+    fn real_managed_session_restarts_without_replacing_adapter() {
+        use tunnel_lattice_model::AdminState;
+
+        let path = std::env::var_os("WINTUN_TEST_DLL").expect("absolute path to trusted CI DLL");
+        // SAFETY: CI explicitly downloads the pinned official Wintun DLL.
+        let api = unsafe { Api::load(Path::new(&path)) }.unwrap();
+        let name = format!("lattice-admin-{}", std::process::id());
+        let adapter = Adapter::create(api, &name, "Lattice").unwrap();
+        let mut device = ManagedSession::start(adapter, 0x20_000).unwrap();
+        let first = device.snapshot().unwrap();
+        let wait_state = |device: &ManagedSession, expected: AdminState| {
+            let until = Instant::now() + Duration::from_secs(5);
+            loop {
+                let current = device.snapshot().unwrap();
+                assert_eq!(current.id, first.id);
+                assert_eq!(current.name, first.name);
+                if current.admin_state == expected {
+                    break;
+                }
+                assert!(Instant::now() < until, "unexpected state: {current:?}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        wait_state(&device, AdminState::Up);
+        for _ in 0..2 {
+            device.set_up(false).unwrap();
+            device.set_up(false).unwrap();
+            assert!(matches!(
+                device.session(),
+                Err(tunnel_lattice_core::Error::InvalidState)
+            ));
+            wait_state(&device, AdminState::Down);
+            device.set_up(true).unwrap();
+            device.set_up(true).unwrap();
+            assert!(device.session().is_ok());
+            wait_state(&device, AdminState::Up);
         }
     }
 

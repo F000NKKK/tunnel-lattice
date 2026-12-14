@@ -64,6 +64,33 @@ impl<A: Lifecycle> Drop for Session<A> {
     }
 }
 
+/// Owns at most one running session. A failed start must leave the slot
+/// empty; a repeated Up or Down request does not touch the driver.
+pub(crate) struct SessionSlot<S>(Option<S>);
+
+impl<S> SessionSlot<S> {
+    pub(crate) fn new(session: S) -> Self {
+        Self(Some(session))
+    }
+
+    pub(crate) fn get_mut(&mut self) -> Option<&mut S> {
+        self.0.as_mut()
+    }
+
+    pub(crate) fn set_up<E>(
+        &mut self,
+        up: bool,
+        start: impl FnOnce() -> Result<S, E>,
+    ) -> Result<(), E> {
+        match (up, self.0.is_some()) {
+            (true, false) => self.0 = Some(start()?),
+            (false, true) => drop(self.0.take()),
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,6 +111,40 @@ mod tests {
         fn drop(&mut self) {
             self.0.lock().unwrap().push("library");
         }
+    }
+
+    #[test]
+    fn session_slot_transitions_are_idempotent_and_failed_start_leaves_down() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let api = Arc::new(Fake(events.clone()));
+        let handle = NonNull::dangling();
+        // SAFETY: the fake API never dereferences these sentinel handles.
+        let adapter = unsafe { Adapter::from_handle(api.clone(), handle) };
+        let start = || {
+            // SAFETY: the fake API never dereferences the sentinel handle.
+            Ok::<_, ()>(unsafe { Session::from_handle(adapter.clone(), handle) })
+        };
+        let mut slot = SessionSlot::new(start().unwrap());
+        slot.set_up(true, || -> Result<_, ()> { panic!("already up") })
+            .unwrap();
+        assert!(slot.get_mut().is_some());
+        slot.set_up(false, || -> Result<_, ()> { panic!("not starting") })
+            .unwrap();
+        slot.set_up(false, || -> Result<_, ()> { panic!("already down") })
+            .unwrap();
+        assert_eq!(*events.lock().unwrap(), ["session"]);
+        assert!(slot.set_up(true, || Err(())).is_err());
+        assert!(slot.get_mut().is_none());
+        slot.set_up(true, start).unwrap();
+        assert!(slot.get_mut().is_some());
+        drop(slot);
+        assert_eq!(*events.lock().unwrap(), ["session", "session"]);
+        drop(adapter);
+        drop(api);
+        assert_eq!(
+            *events.lock().unwrap(),
+            ["session", "session", "adapter", "library"]
+        );
     }
 
     #[test]

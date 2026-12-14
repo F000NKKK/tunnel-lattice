@@ -778,3 +778,11 @@ while returning the original error. Compensation is best effort; a
 fresh snapshot is authoritative. The initial dual-stack implementation
 requires MTU >= 1280 and both IP families to be available. It does not
 alter routes, addresses or IP-family enablement.
+
+The internal managed Wintun session keeps the adapter alive while
+switching between a running session and no session. Down ends only the
+session; Up restarts it with the original ring capacity. Repeated state
+requests are idempotent and a failed restart leaves the session absent.
+These transitions currently require exclusive access. Sharing this state
+with pending async readers/writers and preserving cancellation semantics
+is still required before exposing a public provider.

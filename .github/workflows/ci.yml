@@ -368,6 +368,16 @@ jobs:
           cargo test -p tunnel-lattice-backend-windows --features async --lib -- --ignored --exact wintun::tests::real_adapter_updates_both_ip_mtu_values --test-threads=1 2>&1 | tee "$log"
           grep -Eq '^test result: ok\. 1 passed;' "$log"
 
+      - name: Native Windows Wintun session state transitions
+        if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/native-wintun-admin.log"
+          cargo test -p tunnel-lattice-backend-windows --features async --lib -- --ignored --exact wintun::tests::real_managed_session_restarts_without_replacing_adapter --test-threads=1 2>&1 | tee "$log"
+          grep -Eq '^test result: ok\. 1 passed;' "$log"
+
       - name: Native Windows Wintun session event cancellation
         if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
         shell: bash
