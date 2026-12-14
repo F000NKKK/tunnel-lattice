@@ -68,10 +68,10 @@
 
 #[cfg(feature = "async")]
 pub use tunnel_lattice_async::{PacketBuf, PacketPool, PacketStream};
-#[cfg(all(feature = "linux", target_os = "linux"))]
-pub use tunnel_lattice_backend_linux::{LinuxBackend, LinuxDevice};
 #[cfg(all(feature = "macos", target_os = "macos"))]
 pub use tunnel_lattice_backend_darwin::{DarwinBackend, DarwinDevice};
+#[cfg(all(feature = "linux", target_os = "linux"))]
+pub use tunnel_lattice_backend_linux::{LinuxBackend, LinuxDevice};
 #[cfg(feature = "tun-rs")]
 pub use tunnel_lattice_backend_tunrs::{TunRsBackend, TunRsDevice};
 pub use tunnel_lattice_core::{Error, PlatformErrorCode, Result};
