@@ -460,6 +460,56 @@ mod tests {
         assert_eq!(device.snapshot().unwrap().admin_state, AdminState::Down);
     }
 
+    #[cfg(all(target_os = "macos", feature = "async"))]
+    #[test]
+    #[ignore = "opens an unconfigured real utun interface and requires macOS privileges"]
+    fn real_utun_async_read_can_be_cancelled_and_rearmed() {
+        use std::{
+            future::Future,
+            os::fd::AsRawFd,
+            task::{Context, Poll, Waker},
+            time::{Duration, Instant},
+        };
+        use tunnel_lattice_platform::AsyncPacketIo;
+
+        let backend = DarwinBackend::test_backend();
+        let device = backend.open(DeviceConfig::new(DeviceKind::Tun)).unwrap();
+        let before = device.snapshot().unwrap();
+        assert!(device.capabilities().contains(Capability::NATIVE_ASYNC));
+        let flags = || {
+            // SAFETY: F_GETFL only observes the live descriptor owned by device.
+            let flags = unsafe { libc::fcntl(device.utun.fd().as_raw_fd(), libc::F_GETFL) };
+            assert!(flags >= 0);
+            flags
+        };
+        let original_flags = flags();
+        assert_eq!(original_flags & libc::O_NONBLOCK, 0);
+        let mut packet = [0; 2048];
+
+        // The freshly opened interface has no configured address or route.
+        // Expiring the read drops its temporary registration without closing
+        // the owner, and a second independent read must wait as well.
+        for _ in 0..2 {
+            let error = {
+                let mut receive = std::pin::pin!(AsyncPacketIo::recv(&device, &mut packet));
+                assert!(matches!(
+                    receive
+                        .as_mut()
+                        .poll(&mut Context::from_waker(Waker::noop())),
+                    Poll::Pending
+                ));
+                backend
+                    .reactor
+                    .block_on_until(Instant::now() + Duration::from_millis(100), receive)
+                    .expect_err("an unconfigured utun must not complete an empty read")
+            };
+            assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+            assert_eq!(flags(), original_flags);
+            let current = device.snapshot().unwrap();
+            assert_eq!((current.id, &current.name), (before.id, &before.name));
+        }
+    }
+
     #[test]
     fn unsupported_and_invalid_requests_fail_before_native_calls() {
         assert!(check_config(&DeviceConfig::new(DeviceKind::Tun)).is_ok());
