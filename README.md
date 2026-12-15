@@ -12,6 +12,8 @@ The concrete Windows backend's `WindowsDevice::recv_packet` returns a
 move-only `WindowsPacket` retaining the driver receive slot. Borrow its
 bytes directly; release before bringing the device Down. This is native
 receive ownership, not a guarantee of zero-copy transmit or generic streams.
+`send_packet_parts` avoids a temporary contiguous packet by writing borrowed
+ranges directly into one driver TX slot; the native ring copy remains.
 
 There is no default backend. Enable the feature for the target OS, or
 construct `Tunnel::new` with your own implementation of the platform

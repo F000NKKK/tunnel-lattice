@@ -197,11 +197,7 @@ impl<A: PacketApi> Session<A> {
             // SAFETY: prevalidation proves offset + part.len() <= packet.len,
             // each source is readable and cannot alias the allocated slot.
             unsafe {
-                std::ptr::copy_nonoverlapping(
-                    part.as_ptr(),
-                    ptr.as_ptr().add(offset),
-                    part.len(),
-                );
+                std::ptr::copy_nonoverlapping(part.as_ptr(), ptr.as_ptr().add(offset), part.len());
             }
             offset += part.len();
         }
@@ -519,7 +515,9 @@ mod tests {
         let (api, session) = fixture(vec![1]);
         let parts: [&[u8]; 5] = [b"head", b"", b"body", b"", b"tail"];
         assert_eq!(
-            session.try_send_parts(&SendParts::new(&parts).unwrap()).unwrap(),
+            session
+                .try_send_parts(&SendParts::new(&parts).unwrap())
+                .unwrap(),
             12
         );
         let oversized = [0; MAX_PACKET];

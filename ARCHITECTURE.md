@@ -54,6 +54,12 @@ Down transition fails with `InvalidState` while a packet owns a ring slot;
 release it before retrying. The existing generic packet stream still copies
 from Wintun into its pool, and transmit uses the separate Wintun send ring.
 Kernel/device copies and transmit are not covered by this guarantee.
+`WindowsDevice::send_packet_parts` (TL-A-15) accepts ordered borrowed ranges
+of one packet and validates their combined length before acquiring a TX
+slot. The ranges are written directly to the native slot and committed
+once, without a temporary contiguous user-space packet. Cancellation can
+occur only before reservation. The source-to-TX-ring copy remains necessary;
+this is not ownership transfer from RX to TX.
 
 Native async paths should be preferred. The separate blocking adapter for a
 caller-supplied synchronous provider uses a bounded worker and cannot

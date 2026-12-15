@@ -14,6 +14,11 @@ packet. The driver releases the slot before the final session closes.
 
 The existing `PacketIo` / `AsyncPacketIo` and generic packet stream remain
 copying compatibility paths for Wintun. The native transmit ring still
-requires a separate send allocation and copy. No end-to-end zero-copy or
-performance guarantee is implied. See TL-A-14 and TL-128 for scope and
-verification; privileged Windows tests remain required.
+requires a separate send allocation and copy. Use
+`WindowsDevice::send_packet_parts(&[&header, payload])` to send one packet
+from borrowed ranges, without flattening into a temporary buffer. The
+combined length is checked before allocation; successful reservation is
+followed by synchronous writes and one commit with no fallible callback or
+await. Waiting for capacity is cancellable before reservation. No end-to-end
+zero-copy or performance guarantee is implied. See TL-A-14, TL-A-15 and
+TL-128 for scope and verification; privileged Windows tests remain required.
