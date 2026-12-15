@@ -24,6 +24,8 @@ without consuming a packet. The returned `MateriaPacket` owns the original
 slot and valid byte range. This adapter does not eliminate copies that
 may occur inside a provider.
 
+The optional `ethernet` feature adds `Handle::recv_pooled_ethernet` for TAP. Tunnel reads into the caller’s Materia slot and hands that owner to Link Lattice’s `EthernetFrame`; MAC and payload views borrow the original bytes. TUN is rejected before reading. This does not bypass the OS-to-buffer copy.
+
 There is no default backend. Enable the feature for the target OS, or
 construct `Tunnel::new` with your own implementation of the platform
 traits. `tun-rs`, Tokio and async-io are not library dependencies; the

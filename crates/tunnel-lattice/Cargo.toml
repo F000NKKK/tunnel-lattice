@@ -18,9 +18,11 @@ windows = ["dep:tunnel-lattice-backend-windows", "tunnel-lattice-backend-windows
 macos = ["dep:tunnel-lattice-backend-darwin", "tunnel-lattice-backend-darwin/async", "async", "tunnel-lattice-async/macos"]
 # Shared asynchronous facade surface; the native features above enable it.
 async = ["dep:tunnel-lattice-async", "tunnel-lattice-platform/async"]
+ethernet = ["async", "dep:link-lattice-ethernet"]
 default = []
 
 [dependencies]
+link-lattice-ethernet = { workspace = true, optional = true }
 tunnel-lattice-core = { workspace = true }
 tunnel-lattice-model = { workspace = true }
 tunnel-lattice-platform = { workspace = true }

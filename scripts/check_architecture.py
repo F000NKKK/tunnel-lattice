@@ -45,7 +45,7 @@ POLICY = {
                     edge(ASYNC, target("linux"), kind="dev"), edge("libc", target("linux"), kind="dev")},
     WINDOWS: BASE | {edge(ASYNC, optional=True), edge(ASYNC, WIN, True),
                       edge("libloading", WIN), edge("windows-sys", WIN)},
-    FACADE: BASE | {edge(COORD, optional=True), edge("futures", kind="dev"),
+    FACADE: BASE | {edge(COORD, optional=True), edge("link-lattice-ethernet", optional=True), edge("futures", kind="dev"),
                      *(edge(backend, target(os), True) for os, backend in BACKENDS.items())},
 }
 FEATURES = {
@@ -56,6 +56,7 @@ FEATURES = {
        for backend in BACKENDS.values()},
     FACADE: {
         "async": {f"dep:{COORD}", f"{PLATFORM}/async"},
+        "ethernet": {"async", "dep:link-lattice-ethernet"},
         **{os: {f"dep:{backend}", f"{backend}/async", "async", f"{COORD}/{os}"}
            for os, backend in BACKENDS.items()},
     },

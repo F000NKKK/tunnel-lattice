@@ -11,6 +11,10 @@
 
 #![warn(missing_docs)]
 
+#[cfg(feature = "ethernet")]
+pub use link_lattice_ethernet::EthernetFrame;
+#[cfg(feature = "ethernet")]
+pub use packet_source::EthernetReceiveError;
 #[cfg(feature = "async")]
 pub use tunnel_lattice_async::{
     MateriaPacket, MateriaPool, PacketBuf, PacketPool, PacketStream, PooledPacketSource,

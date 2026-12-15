@@ -190,14 +190,7 @@ fn build(shape: Shape, id: u16, seq: u32, flags: u8, data: &[u8]) -> Vec<u8> {
 /// Builds the frame the kernel would hand a reader: the vnet header
 /// and the super-packet, whose L4 checksum field holds the partial
 /// pseudo-header sum.
-fn super_frame(
-    shape: Shape,
-    id: u16,
-    seq: u32,
-    flags: u8,
-    data: &[u8],
-    gso_size: u16,
-) -> Vec<u8> {
+fn super_frame(shape: Shape, id: u16, seq: u32, flags: u8, data: &[u8], gso_size: u16) -> Vec<u8> {
     let mut pkt = build(shape, id, seq, flags, data);
     let (l4_off, hdr_len) = shape.offsets();
     let partial = !ref_checksum(&ref_pseudo(
@@ -221,14 +214,7 @@ fn super_frame(
 
 /// The packets the kernel's segmentation would produce, built from
 /// scratch.
-fn expected(
-    shape: Shape,
-    id: u16,
-    seq: u32,
-    flags: u8,
-    data: &[u8],
-    gso: usize,
-) -> Vec<Vec<u8>> {
+fn expected(shape: Shape, id: u16, seq: u32, flags: u8, data: &[u8], gso: usize) -> Vec<Vec<u8>> {
     let n = data.len().div_ceil(gso);
     data.chunks(gso)
         .enumerate()
@@ -331,8 +317,8 @@ fn header_decode_table() {
 fn checksum_known_vector_and_reference_agreement() {
     // The textbook IPv4 header whose checksum is 0xb861.
     let mut header = [
-        0x45, 0x00, 0x00, 0x73, 0x00, 0x00, 0x40, 0x00, 0x40, 0x11, 0x00, 0x00, 0xc0, 0xa8,
-        0x00, 0x01, 0xc0, 0xa8, 0x00, 0xc7,
+        0x45, 0x00, 0x00, 0x73, 0x00, 0x00, 0x40, 0x00, 0x40, 0x11, 0x00, 0x00, 0xc0, 0xa8, 0x00,
+        0x01, 0xc0, 0xa8, 0x00, 0xc7,
     ];
     assert_eq!(checksum(&header, 0), 0xb861);
     header[10..12].copy_from_slice(&0xb861u16.to_be_bytes());
