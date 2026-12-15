@@ -16,38 +16,15 @@ readme = "README.md"
 linux = ["dep:tunnel-lattice-backend-linux", "tunnel-lattice-backend-linux/async", "async", "tunnel-lattice-async/linux"]
 windows = ["dep:tunnel-lattice-backend-windows", "tunnel-lattice-backend-windows/async", "async", "tunnel-lattice-async/windows"]
 macos = ["dep:tunnel-lattice-backend-darwin", "tunnel-lattice-backend-darwin/async", "async", "tunnel-lattice-async/macos"]
-# Selects the tun-rs-backed implementation. This is a Cargo feature, not a
-# target_os cfg gate, deliberately: unlike net-lattice's per-OS backends
-# (mutually exclusive by construction), a future non-tun-rs backend is
-# meant to sit ALONGSIDE this one behind the same trait surface, so the
-# facade must be able to pick between them per build rather than always
-# picking whichever OS it's compiled for. See ARCHITECTURE.md, "Backend
-# replacement plan."
-tun-rs = ["dep:tunnel-lattice-backend-tunrs"]
-# Internal marker: "the async-capable facade surface (Handle::packet_stream,
-# tunnel-lattice-async) is available". Turned on by whichever concrete
-# runtime feature below is selected; never enable directly.
+# Shared asynchronous facade surface; the native features above enable it.
 async = ["dep:tunnel-lattice-async", "tunnel-lattice-platform/async"]
-# Two runtime choices, never both: `async-io` avoids a tokio dependency
-# entirely (tun-rs's `async_io` feature, backed by the `async-io`/`blocking`
-# crates); `tokio` pulls tokio in through tun-rs's `async_tokio` feature.
-# Neither is in `default` — the facade stays runtime-agnostic until a
-# caller opts in. See `tunnel-lattice-backend-tunrs/Cargo.toml`.
-async-io = ["async", "tunnel-lattice-backend-tunrs?/async-io"]
-# `dep:tokio` is only ever compiled into `privileged_tests` (a `#[cfg(test)]`
-# module) — see `tunnel-lattice-backend-tunrs`'s Cargo.toml for why a Tokio
-# runtime must be entered before calling into a Tokio-backed device at all.
-tokio = ["async", "tunnel-lattice-backend-tunrs?/tokio", "dep:tokio"]
-
-default = ["tun-rs"]
+default = []
 
 [dependencies]
 tunnel-lattice-core = { workspace = true }
 tunnel-lattice-model = { workspace = true }
 tunnel-lattice-platform = { workspace = true }
-tunnel-lattice-backend-tunrs = { workspace = true, optional = true }
 tunnel-lattice-async = { workspace = true, optional = true }
-tokio = { workspace = true, features = ["rt", "rt-multi-thread"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tunnel-lattice-backend-linux = { workspace = true, optional = true }
@@ -60,15 +37,3 @@ tunnel-lattice-backend-windows = { workspace = true, optional = true }
 
 [dev-dependencies]
 futures = { workspace = true }
-# The device benchmark's thread-bridge path calls `from_device_with_pool`
-# directly (the facade only takes it for a backend without native async),
-# also in the default build, where the optional dependency above is off.
-tunnel-lattice-async = { workspace = true }
-
-# Privileged real-device latency/throughput benchmark. Opt-in: a no-op
-# unless TUNNEL_LATTICE_PRIVILEGED_BENCH=1 (see benches/device/main.rs and
-# CONTRIBUTING.md); CI runs it only from the manual bench-device workflow.
-[[bench]]
-name = "device"
-harness = false
-required-features = ["tun-rs"]

@@ -10,8 +10,7 @@ contributions right now are:
 
 - Feedback on the crate architecture and API shape (see
   [ARCHITECTURE.md](ARCHITECTURE.md))
-- Real-device reports for `tunnel-lattice-backend-tunrs` on Windows and
-  macOS beyond what the privileged CI jobs cover (see that crate's README)
+- Real-device reports for the native providers beyond the privileged CI jobs
 - Documentation and tooling improvements
 
 Please check open issues and discussions before starting significant work, to
@@ -39,8 +38,8 @@ Tunnel Lattice follows standard Rust ecosystem conventions:
   backend shares behind their non-default `backend` (and, for platform,
   `offload`) features. Test them with
   `cargo test -p tunnel-lattice-model -p tunnel-lattice-platform --all-features`
-  (valid for these two crates only; never use `--all-features` on the
-  workspace). Backends keep only native calls and trait implementations.
+  or run the entire root suite with `cargo test --workspace --all-features`.
+  The separate forwarder requires one benchmark feature per invocation.
 - Changes to the packet receive path should report before/after numbers
   from `cargo bench -p tunnel-lattice-async` and keep
   `crates/tunnel-lattice-async/tests/alloc_count.rs` passing.
@@ -50,73 +49,15 @@ Tunnel Lattice follows standard Rust ecosystem conventions:
   this as a non-blocking job.
 - Commit messages should be clear and descriptive.
 
-## Throughput Benchmarks
+## Benchmarks
 
-`bench/forwarder/` holds an unpublished iperf3 forwarder benchmark (Linux
-only): raw `tun-rs` baselines and `tunnel-lattice` forwarding between two
-TUN devices, measured in the same run. It is a standalone Cargo workspace,
-not part of the root workspace, so check it with
-`--manifest-path bench/forwarder/Cargo.toml --target-dir target/forwarder`
-and one build set (`sync`, `tokio` or `async-io`) per invocation. The
-`--target-dir` keeps build output under the ignored root `target/`; without
-it cargo writes `bench/forwarder/target/`, which git does not ignore, and
-the benchmark then records the tree as dirty. Running it needs root and
-`iperf3`:
+Packet-buffer benches run on mock devices and need no privileges:
 
-```sh
-scripts/bench-forward.sh build
-sudo scripts/bench-forward.sh run
-scripts/bench-forward.sh report target/bench-forward/runs/<UTC time>
-```
+`cargo bench -p tunnel-lattice-async`
 
-CI's `bench-forwarder` job (in `.github/workflows/ci.yml`) runs on every
-push and pull request and keeps the harness formatted, building, linted
-(`-D warnings`, each build set, plus a Windows and macOS `cargo check`)
-and tested, and runs `bash -n` and `shellcheck` on
-`scripts/bench-forward.sh`; it never runs the benchmark. The
-`Forwarder benchmark` workflow (`.github/workflows/bench-forward.yml`) is
-manual only: it runs the same commands as above when started and uploads
-the results as an artifact. Throughput numbers in the
-documentation must be copied from such a recorded `results.md`, with its
-footer, never typed in by hand. See `bench/forwarder/README.md` for the
-method and the variants.
-
-### Real-device latency benchmark
-
-The `device` bench of the `tunnel-lattice` crate
-(`crates/tunnel-lattice/benches/device/`) opens a real TUN device, and a
-TAP device where the host supports one (Linux `tap`, macOS `feth`, Windows
-`tap0901`), on Linux, macOS and Windows. It echoes UDP datagrams back
-through the device and measures round-trip latency (p50/p99) and the echo
-rate of each packet path: synchronous `recv`/`send`, the native async
-`packet_stream` + `send_async` (with the `tokio` or `async-io` feature) and
-the thread bridge. It needs root or Administrator and does nothing unless
-`TUNNEL_LATTICE_PRIVILEGED_BENCH=1` is set, so a plain `cargo bench` or
-`cargo test` never touches the host's interfaces. Build unprivileged, then
-run only the built binary with privileges:
-
-```sh
-cargo bench -p tunnel-lattice --bench device --no-run   # prints the executable
-sudo env TUNNEL_LATTICE_PRIVILEGED_BENCH=1 \
-  TUNNEL_LATTICE_BENCH_OUT=target/bench-device \
-  target/release/deps/device-<hash> --bench
-```
-
-Add `--no-default-features --features tun-rs,tokio` (or `tun-rs,async-io`)
-to measure the async paths. `TUNNEL_LATTICE_BENCH_RTTS`, `_SECS`, `_WINDOW`
-and `_KINDS` (`tun,tap`) adjust the run; the module documentation in
-`benches/device/main.rs` describes the method. Each device is torn down
-before the next case starts, and the bench exits non-zero if any case
-failed. The `Device benchmark` workflow runs it manually on all three
-platforms in each feature set and uploads the JSON and Markdown results;
-as with the forwarder, published numbers must come from such a recorded
-run.
-
-On Windows, privileged CI runs the exact named TUN/TAP test in its own
-process before the rest of the tun-rs suite. A failure remains a failure;
-the runner captures PnP and SetupAPI state immediately, then still runs the
-other tests. The native Wintun checks are independent of this legacy TAP
-diagnostic.
+Use the [standalone forwarding benchmark](bench/forwarder/README.md) for
+real-device comparison against raw tun-rs. The comparison workspace is
+excluded from the root workspace and from releases.
 
 ## Reporting Issues
 

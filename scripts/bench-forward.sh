@@ -100,10 +100,22 @@ cmd_build() {
             --target-dir "$BUILD_ROOT/$set"
     done
 
-    # All build sets share bench/forwarder/Cargo.lock, so they resolve the
-    # same tun-rs; the `sync` set is enough to name both versions.
+    # Both sides are resolved separately; merge only their metadata for
+    # the report so neither runtime/dependency graph changes.
     cargo metadata --format-version 1 --manifest-path "$MANIFEST" \
-        --no-default-features --features sync >"$BUILD_ROOT/cargo-metadata.json"
+        --no-default-features --features sync >"$BUILD_ROOT/cargo-baseline.json"
+    cargo metadata --format-version 1 --manifest-path "$MANIFEST" \
+        --no-default-features --features native >"$BUILD_ROOT/cargo-native.json"
+    python3 - "$BUILD_ROOT" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+a = json.loads((root / "cargo-baseline.json").read_text())
+b = json.loads((root / "cargo-native.json").read_text())
+packages = {p["id"]: p for p in a["packages"] + b["packages"]}
+(root / "cargo-metadata.json").write_text(json.dumps({"packages": list(packages.values())}))
+PYTHON
     local native_rev
     native_rev=$(cargo tree --color never --manifest-path "$MANIFEST" \
         --no-default-features --features native --prefix none --depth 1 -e normal |

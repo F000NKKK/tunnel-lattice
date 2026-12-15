@@ -33,7 +33,7 @@ informed as the issue is investigated and resolved.
 
 ## Scope
 
-In scope: `tunnel-lattice-backend-tunrs`'s handling of untrusted packet data
+In scope: the native providers' handling of untrusted packet data
 read from an open device, and any privilege-boundary bug in device creation
 or MTU/administrative-state mutation. On a Linux TUN queue with
 segmentation offload this includes the parsing of the kernel's virtio-net
@@ -60,7 +60,7 @@ as the backend honors `recv`'s contract that every reported byte was
 written. A backend that reports more bytes than it wrote could expose stale
 bytes from an earlier packet, possibly one received by another stream
 sharing the same pool. That is an information leak, not undefined
-behaviour, and `tunnel-lattice-backend-tunrs` conforms. If streams for
+behaviour. If streams for
 different trust domains must not see each other's data, give each stream
 its own pool (the default for `packet_stream` and the `buf_len`
 constructors). A backend that violates this contract is in scope for a

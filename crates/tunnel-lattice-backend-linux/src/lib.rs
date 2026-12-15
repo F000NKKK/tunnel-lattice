@@ -1,17 +1,8 @@
-//! Native Linux TUN/TAP backend for Tunnel Lattice.
+//! Native Linux TUN/TAP provider.
 //!
-//! Built directly on `/dev/net/tun` ioctls and a synchronous rtnetlink
-//! socket, with no `tun-rs` and no async runtime on the control path. It is
-//! meant to implement the same `tunnel-lattice-platform` provider contracts
-//! as `tunnel-lattice-backend-tunrs`, selectable alongside it.
-//!
-//! **Status: in development.** The native device core is available directly
-//! from this crate or through the facade's Linux platform feature. Async
-//! I/O uses the application-owned Async Lattice reactor.
-//!
-//! The whole crate is Linux-only: on every other target it compiles to an
-//! empty crate with no dependencies beyond the workspace crates, so a
-//! cross-platform workspace can depend on it unconditionally.
+//! Opens packet queues through `/dev/net/tun` and uses rtnetlink for
+//! device control. The async feature uses the caller's Async Lattice
+//! reactor, without introducing a second driver.
 
 #![cfg(target_os = "linux")]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -736,6 +727,41 @@ mod privileged_tests {
         drop(device);
         assert!(!exists(&name));
         drop(cleanup);
+    }
+
+    const CROSS_PROCESS_NAME: &str = "TL_PERSIST_CROSS_PROCESS_NAME";
+    const CROSS_PROCESS_INDEX: &str = "TL_PERSIST_CROSS_PROCESS_INDEX";
+
+    #[test]
+    #[ignore = "needs CAP_NET_ADMIN and the isolated persistence CI job"]
+    fn persist_cross_process_step_a_create_and_persist() {
+        let Ok(name) = std::env::var(CROSS_PROCESS_NAME) else {
+            return;
+        };
+        assert!(!exists(&name));
+        let device = open(DeviceConfig::new(DeviceKind::Tun).with_name(&name));
+        device.persist().unwrap();
+        assert_ne!(tun_flags(&name) & libc::IFF_PERSIST, 0);
+        // Keep the queue alive until process exit, when the kernel closes it.
+        std::mem::forget(device);
+    }
+
+    #[test]
+    #[ignore = "needs CAP_NET_ADMIN and the isolated persistence CI job"]
+    fn persist_cross_process_step_b_re_attach_and_unpersist() {
+        let Ok(name) = std::env::var(CROSS_PROCESS_NAME) else {
+            return;
+        };
+        let _cleanup = Cleanup(name.clone());
+        assert_ne!(tun_flags(&name) & libc::IFF_PERSIST, 0);
+        let index: u64 = std::env::var(CROSS_PROCESS_INDEX).unwrap().parse().unwrap();
+        let device = open(DeviceConfig::new(DeviceKind::Tun).with_name(&name));
+        assert_eq!(device.id().value(), index);
+        assert_eq!(device.snapshot().unwrap().name, name);
+        device.unpersist().unwrap();
+        assert_eq!(tun_flags(&name) & libc::IFF_PERSIST, 0);
+        drop(device);
+        assert!(!exists(&name));
     }
 
     #[test]

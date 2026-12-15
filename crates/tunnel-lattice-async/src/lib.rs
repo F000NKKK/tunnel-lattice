@@ -314,15 +314,9 @@ where
 /// limitation.
 ///
 /// **No async runtime on the worker**: the worker is a plain
-/// [`std::thread`] that enters no Tokio (or other) runtime before calling
-/// `recv`. A device whose blocking `recv` needs one panics there, which
-/// ends the stream (see [`PacketStream`], "End of life"). The
-/// `tunnel-lattice-backend-tunrs` device built with its `tokio` feature is
-/// such a device: its blocking `recv` calls
-/// `tokio::runtime::Handle::current().block_on`. `tunnel_lattice`'s
-/// `Handle::packet_stream` never routes that device through this bridge
-/// (it reports `Capability::NATIVE_ASYNC`), but a direct caller of this
-/// function can; use [`from_async_device`] for it instead.
+/// [`std::thread`]. If a caller-supplied device requires an executor to
+/// receive packets, use [`from_async_device`] instead of this blocking
+/// bridge.
 ///
 /// # Errors
 ///

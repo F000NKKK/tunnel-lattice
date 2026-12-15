@@ -87,8 +87,8 @@ fn shipped_registry_is_valid_and_uses_the_facade() {
     let text = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("variants.tsv"))
         .expect("variants.tsv");
     let variants = parse_variants(&text).expect("valid registry");
-    assert_eq!(variants.len(), 15);
-    assert_eq!(variants.iter().filter(|v| v.offload).count(), 6);
+    assert_eq!(variants.len(), 8);
+    assert_eq!(variants.iter().filter(|v| v.offload).count(), 3);
     for variant in &variants {
         match variant.family.as_str() {
             "tun-rs" => {
@@ -98,18 +98,12 @@ fn shipped_registry_is_valid_and_uses_the_facade() {
             "tunnel-lattice" => {
                 let baseline = variant.baseline.as_deref().expect("has a baseline");
                 let base = variants.iter().find(|v| v.id == baseline).expect("listed");
-                if variant.build_set == "native" {
-                    assert_eq!(variant.runtime, "async-lattice");
-                    assert_eq!(base.build_set, "tokio");
-                    assert_eq!(base.id, "tunrs-async-tokio-2");
-                    assert_eq!(variant.args, "--threads 2");
-                    assert_eq!(base.args, variant.args);
-                } else {
-                    // These controls share the same tun-rs feature set.
-                    assert_eq!(base.build_set, variant.build_set, "{}", variant.id);
-                }
-                // An offload row is compared with tun-rs's own offload
-                // path, a plain row with tun-rs's plain path.
+                assert_eq!(variant.build_set, "native");
+                assert_eq!(variant.runtime, "async-lattice");
+                assert_eq!(base.build_set, "tokio");
+                assert_eq!(base.id, "tunrs-async-tokio-2");
+                assert_eq!(variant.args, "--threads 2");
+                assert_eq!(base.args, variant.args);
                 assert_eq!(base.offload, variant.offload, "{}", variant.id);
                 assert_eq!(variant.layer, "facade", "{}", variant.id);
             }

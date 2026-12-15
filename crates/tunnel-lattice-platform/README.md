@@ -27,12 +27,9 @@ are available starting with version 0.7.
 
 ### 🎯 Why This Crate Exists
 
-This boundary is what lets the current `tun-rs`-backed implementation
-(`tunnel-lattice-backend-tunrs`) be replaced later by hand-written per-OS
-TUN/TAP code without moving this crate or the `tunnel-lattice` facade's
-public API. The workspace
-[ARCHITECTURE.md](https://github.com/F000NKKK/tunnel-lattice/blob/main/ARCHITECTURE.md),
-"Backend replacement plan", describes how.
+This boundary allows the native Linux, Darwin and Wintun providers and
+caller-supplied providers to implement the same packet and device contracts.
+It does not choose an operating system or a runtime.
 
 > Application code does not use this crate directly; see the
 > [`tunnel-lattice`](https://crates.io/crates/tunnel-lattice) facade.

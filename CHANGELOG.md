@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Removed the tun-rs provider, implicit `Tunnel::connect` and the Tokio and
+  async-io library features. Select the native `linux`, `macos` or `windows`
+  provider and pass the reactor from Async Lattice. Windows TAP is not
+  supplied by the native Wintun provider.
+- Raw tun-rs remains an independent competitor in the standalone forwarding
+  benchmark. The native persistence job still verifies Linux TUN persistence
+  across processes.
+
 - Packet streams move to an ownership-free terminal state immediately after
   a terminal item or disconnect; keeping the finished stream no longer
   retains its receive pool or adapter state. Outstanding packet views still

@@ -3,7 +3,7 @@
 //! - [`cli`]: the one command line every forwarder binary accepts, and the
 //!   small process helpers they share (readiness line, fatal exit).
 //! - `forward` (Linux, `tokio` or `async-io` builds): the async forwarding
-//!   loops, raw tun-rs and the tunnel-lattice facade, plain and `--offload`.
+//!   raw tun-rs loops, plain and `--offload`.
 //! - `tunrs_offload` (Linux, any build set): the preallocated buffers of the
 //!   raw tun-rs `--offload` loops.
 //! - [`report`]: turns a run directory written by
@@ -11,8 +11,8 @@
 //!   table.
 //!
 //! Exactly one build set (`sync`, `tokio`, `async-io` or `native`) may be enabled per
-//! build: the facade's blocking path differs once an async feature is on,
-//! and tun-rs refuses two async runtimes in one build.
+//! build: the native comparison must stay isolated, and tun-rs refuses
+//! two async runtimes in one build.
 
 #[cfg(any(
     all(feature = "sync", feature = "tokio"),

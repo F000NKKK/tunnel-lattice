@@ -5,10 +5,8 @@
 //! the sibling Lattice ecosystem. Its provider traits describe the *shape*
 //! of a backend, not the *content* of the model, via associated types; the
 //! `tunnel-lattice` facade is what binds those associated types to the
-//! concrete `tunnel_lattice_model` types. See ARCHITECTURE.md, "Backend
-//! replacement plan," for why this boundary exists: it is what lets a
-//! `tun-rs`-backed implementation be replaced later by hand-written
-//! per-OS TUN/TAP code without moving this crate or the facade's public API.
+//! concrete `tunnel_lattice_model` types. The boundary allows native
+//! providers to evolve independently without changing the model.
 //!
 //! Provides [`DeviceProvider`] for opening a device, [`PacketIo`] for
 //! synchronous packet transfer on an open device, [`DeviceMutator`] for

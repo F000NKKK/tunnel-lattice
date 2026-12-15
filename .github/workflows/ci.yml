@@ -1,15 +1,5 @@
 name: CI
 
-# Runs fmt/clippy/check/test/doc across the three platforms tunnel-lattice
-# targets, on GitHub's native runners for each OS — not cross-compiled — so
-# tun-rs and tunnel-lattice-backend-tunrs are actually compiled and tested
-# per platform, not just on Linux. The `ci` job's tests do not have the
-# privilege to open a real TUN/TAP device, so they cover construction/model
-# logic only; the `privileged` job below (mirroring net-lattice's own
-# pattern) actually opens, mutates, and tears down a real device on each
-# platform via the `#[ignore]`d `privileged_tests` of
-# `tunnel-lattice-backend-tunrs` and of the `tunnel-lattice` facade.
-
 on:
   push:
     branches: [main]
@@ -23,24 +13,12 @@ env:
 
 jobs:
   ci:
-    name: ci (${{ matrix.os }}, ${{ matrix.features.name }})
+    name: ci (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        # tun-rs hard-errors ("More than one asynchronous runtime is
-        # simultaneously specified in features") if its async-io and tokio
-        # backends are both enabled at once, so `--all-features` is not a
-        # valid way to build this workspace. Exercise the three supported,
-        # mutually exclusive feature sets instead.
-        features:
-          - name: default
-            flags: ""
-          - name: async-io
-            flags: "--no-default-features --features tunnel-lattice/tun-rs,tunnel-lattice/async-io"
-          - name: tokio
-            flags: "--no-default-features --features tunnel-lattice/tun-rs,tunnel-lattice/tokio"
     steps:
       - uses: actions/checkout@v7
 
@@ -51,47 +29,47 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2.9.3
         with:
-          key: ${{ matrix.features.name }}
+          key: native-workspace
+
+      - name: Check declared workspace boundaries
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          python3 scripts/check_architecture.py --self-test
+          python3 scripts/check_architecture.py
 
       - name: cargo fmt --check
         run: cargo fmt --check
-        if: matrix.features.name == 'default'
-
-      # tunnel-lattice-backend-tunrs recognizes a failed wintun.dll load by
-      # downcasting the `libloading::Error` tun-rs wraps; that only works
-      # while both crates use the same libloading version. `cargo tree -i`
-      # fails outright when the spec is ambiguous (two versions) or matches
-      # nothing, and the line count check below catches anything else.
-      # `--target` makes this host-independent, so it runs once.
-      - name: libloading single-version guard (Windows target)
-        if: matrix.os == 'ubuntu-latest' && matrix.features.name == 'default'
-        shell: bash
-        run: |
-          versions="$(cargo tree --target x86_64-pc-windows-msvc -i libloading -e normal --depth 0 --prefix none)" || exit 1
-          echo "$versions"
-          test "$(printf '%s\n' "$versions" | wc -l)" -eq 1 || exit 1
 
       - name: cargo clippy --workspace --all-targets -- -D warnings
-        run: cargo clippy --workspace --all-targets ${{ matrix.features.flags }} -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Check the entire library workspace for removed runtimes
+        shell: bash
+        run: |
+          set -euo pipefail
+          deps=$(cargo tree --workspace --all-features -e normal,build,dev --prefix none)
+          if grep -E '^(tokio(-[^ ]*)?|async-io|tun-rs) v' <<< "$deps"; then
+            echo "Benchmark-only dependencies leaked into the library workspace"
+            exit 1
+          fi
 
       - name: cargo check --workspace
-        run: cargo check --workspace ${{ matrix.features.flags }}
+        run: cargo check --workspace
 
       - name: cargo test --workspace
-        run: cargo test --workspace ${{ matrix.features.flags }}
+        run: cargo test --workspace
 
       - name: cargo doc --no-deps --workspace
-        run: cargo doc --no-deps --workspace ${{ matrix.features.flags }}
+        run: cargo doc --no-deps --workspace
 
       # The one place `--all-features` is valid: these two crates have no
       # mutually exclusive features (`backend`, and the platform crate's
       # `offload` and `async`, are additive), and every per-OS rule in their
       # `backend` modules, and the offload codec and engine, take the OS or
       # the native reads and writes as parameters, so each host tests all of
-      # them. Never extend this to the workspace (tun-rs rejects two async
-      # runtimes). Runs once per OS.
+      # them. Runs once per OS.
       - name: cargo test -p tunnel-lattice-model -p tunnel-lattice-platform --all-features
-        if: matrix.features.name == 'default'
         run: cargo test -p tunnel-lattice-model -p tunnel-lattice-platform --all-features
 
       # Benches run on mocks and are not timed in CI (shared runners are too
@@ -100,11 +78,11 @@ jobs:
       # feature sets would build it identically (their clippy
       # `--all-targets` step above still type-checks the benches).
       - name: Test native Linux packet queues with Async Lattice
-        if: matrix.os == 'ubuntu-latest' && matrix.features.name == 'default'
+        if: matrix.os == 'ubuntu-latest'
         run: cargo test -p tunnel-lattice-backend-linux --features async
 
       - name: Check native Linux facade with no external runtime
-        if: matrix.os == 'ubuntu-latest' && matrix.features.name == 'default'
+        if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: |
           cargo clippy -p tunnel-lattice --no-default-features --features linux --all-targets -- -D warnings
@@ -116,7 +94,7 @@ jobs:
           fi
 
       - name: Check native macOS facade without external runtimes
-        if: matrix.os == 'macos-latest' && matrix.features.name == 'default'
+        if: matrix.os == 'macos-latest'
         shell: bash
         run: |
           set -euo pipefail
@@ -129,7 +107,7 @@ jobs:
           fi
 
       - name: Check native Windows facade without external runtimes
-        if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
+        if: matrix.os == 'windows-latest'
         shell: bash
         run: |
           set -euo pipefail
@@ -142,7 +120,7 @@ jobs:
           fi
 
       - name: Check native Windows event readiness without external runtimes
-        if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
+        if: matrix.os == 'windows-latest'
         shell: bash
         run: |
           set -euo pipefail
@@ -154,14 +132,14 @@ jobs:
           fi
 
       - name: Check native Darwin BPF I/O
-        if: matrix.os == 'macos-latest' && matrix.features.name == 'default'
+        if: matrix.os == 'macos-latest'
         shell: bash
         run: |
           set -euo pipefail
           cargo clippy -p tunnel-lattice-backend-darwin --features async --all-targets -- -D warnings
 
       - name: Test Darwin packet readiness without external runtimes
-        if: matrix.os != 'windows-latest' && matrix.features.name == 'default'
+        if: matrix.os != 'windows-latest'
         shell: bash
         run: |
           set -euo pipefail
@@ -173,7 +151,7 @@ jobs:
           fi
 
       - name: Test Windows packet backpressure without external runtimes
-        if: (matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest') && matrix.features.name == 'default'
+        if: (matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest')
         shell: bash
         run: |
           set -euo pipefail
@@ -184,19 +162,7 @@ jobs:
             exit 1
           fi
 
-      - name: Check synchronous tun-rs backend tests do not pull Tokio or async-io
-        if: matrix.features.name == 'default'
-        shell: bash
-        run: |
-          set -euo pipefail
-          deps=$(cargo tree -p tunnel-lattice-backend-tunrs --no-default-features -e normal,build,dev --prefix none)
-          if printf '%s\n' "$deps" | grep -E '^(tokio(-[^ ]*)?|async-io) v'; then
-            echo "Unexpected external runtime in synchronous backend tests"
-            exit 1
-          fi
-
       - name: cargo bench -p tunnel-lattice-async --no-run
-        if: matrix.features.name == 'default'
         run: cargo bench -p tunnel-lattice-async --no-run
 
   # Runs the packet-pool unit tests (the only `unsafe` in
@@ -265,8 +231,8 @@ jobs:
       - name: cargo fmt --check
         run: cargo fmt --check --manifest-path bench/forwarder/Cargo.toml
 
-      # One build set per invocation: the facade's blocking path differs
-      # once an async feature is on, and tun-rs refuses two async runtimes
+      # Keep the native build and raw reference runtimes
+      # separate, and tun-rs refuses two async runtimes
       # in one build (src/lib.rs has a compile_error! for more than one).
       - name: cargo clippy -- -D warnings (sync, tokio, async-io, native)
         run: |
@@ -304,29 +270,15 @@ jobs:
       - name: bash -n and shellcheck scripts/bench-forward.sh
         run: |
           bash -n scripts/bench-forward.sh
-          bash -n scripts/check-windows-tunrs-real.sh
-          shellcheck scripts/bench-forward.sh scripts/check-windows-tunrs-real.sh
+          shellcheck scripts/bench-forward.sh
 
   privileged:
-    name: privileged (${{ matrix.os }}, ${{ matrix.features.name }})
+    name: privileged (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        features:
-          # `facade_flags` selects the same feature set for the
-          # `tunnel-lattice` facade's own ignored tests (the default
-          # feature set needs no flags there either).
-          - name: default
-            flags: ""
-            facade_flags: ""
-          - name: async-io
-            flags: "--no-default-features --features tunnel-lattice-backend-tunrs/async-io"
-            facade_flags: "--no-default-features --features tunnel-lattice/tun-rs,tunnel-lattice/async-io"
-          - name: tokio
-            flags: "--no-default-features --features tunnel-lattice-backend-tunrs/tokio"
-            facade_flags: "--no-default-features --features tunnel-lattice/tun-rs,tunnel-lattice/tokio"
     steps:
       - uses: actions/checkout@v7
 
@@ -335,42 +287,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2.9.3
         with:
-          key: privileged-${{ matrix.features.name }}
+          key: privileged-native
 
-      # Must run before "Download wintun.dll" (and before any TAP driver
-      # install step): these two ignored tests assert that `open(Tun)`
-      # without wintun.dll and `open(Tap)` without the tap-windows6 driver
-      # both report `Error::DriverUnavailable`. They are the end-to-end check
-      # that the backend's wintun/"No driver found" recognition still
-      # matches what the resolved tun-rs actually returns. `GITHUB_PATH`
-      # only affects later steps, so nothing has to be moved or restored.
-      # A name filter that matches nothing still exits 0, so the step also
-      # requires the unit-test binary to report exactly those two tests
-      # passed (a rename would otherwise turn this check into a no-op).
-      - name: cargo test -p tunnel-lattice-backend-tunrs -- --ignored windows_missing_driver_ (Windows, before driver install)
-        if: matrix.os == 'windows-latest'
-        shell: bash
-        run: |
-          set -o pipefail
-          log="$RUNNER_TEMP/missing-driver-tests.log"
-          cargo test -p tunnel-lattice-backend-tunrs ${{ matrix.features.flags }} -- --ignored windows_missing_driver_ --nocapture 2>&1 | tee "$log"
-          if ! grep -Eq '^test result: ok\. 2 passed;' "$log"; then
-            echo "::error::expected 'test result: ok. 2 passed' from the windows_missing_driver_ tests; the filter matched a different number of tests (renamed or removed?)"
-            exit 1
-          fi
-
-      # tun-rs's TUN mode on Windows loads wintun.dll at runtime (not linked
-      # at build time) and does not vendor it — see tun-rs's own README,
-      # "Windows" / "wintun.dll not found." Without this, every
-      # `TunRsBackend::open` call for a TUN device on Windows fails — now
-      # with `Error::DriverUnavailable`; releases up to 0.4 reported a
-      # generic `Platform(Windows(0))` (confirmed on a real run: no raw OS
-      # error code, because tun-rs's own "DLL not found" error isn't a Win32
-      # error at all). Pinned to 0.14.1, the same long-standing stable build
-      # WireGuard itself ships. Downloaded at CI time rather than committed
-      # to the repo to avoid bundling a third-party binary and its license
-      # question into version control.
-      - name: Download wintun.dll (tun-rs's Windows TUN backend)
+      - name: Download wintun.dll (native Windows TUN driver)
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
@@ -380,7 +299,7 @@ jobs:
           echo "WINTUN_TEST_DLL=$PWD\wintun\wintun\bin\amd64\wintun.dll" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Native Windows Wintun identity and observation
-        if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
+        if: matrix.os == 'windows-latest'
         shell: bash
         timeout-minutes: 5
         run: |
@@ -390,7 +309,7 @@ jobs:
           grep -Eq '^test result: ok\. 1 passed;' "$log"
 
       - name: Native Windows Wintun dual-stack MTU mutation
-        if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
+        if: matrix.os == 'windows-latest'
         shell: bash
         timeout-minutes: 5
         run: |
@@ -400,7 +319,7 @@ jobs:
           grep -Eq '^test result: ok\. 1 passed;' "$log"
 
       - name: Native Windows Wintun session state transitions
-        if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
+        if: matrix.os == 'windows-latest'
         shell: bash
         timeout-minutes: 5
         run: |
@@ -410,7 +329,7 @@ jobs:
           grep -Eq '^test result: ok\. 1 passed;' "$log"
 
       - name: Native Windows Wintun shared readers and restart
-        if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
+        if: matrix.os == 'windows-latest'
         shell: bash
         timeout-minutes: 5
         run: |
@@ -420,7 +339,7 @@ jobs:
           grep -Eq '^test result: ok\. 1 passed;' "$log"
 
       - name: Native Windows Tunnel facade on real Wintun
-        if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
+        if: matrix.os == 'windows-latest'
         shell: bash
         timeout-minutes: 5
         run: |
@@ -430,7 +349,7 @@ jobs:
           grep -Eq '^test result: ok\. 1 passed;' "$log"
 
       - name: Native Windows Wintun session event cancellation
-        if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
+        if: matrix.os == 'windows-latest'
         shell: bash
         timeout-minutes: 5
         run: |
@@ -440,7 +359,7 @@ jobs:
           grep -Eq '^test result: ok\. 1 passed;' "$log"
 
       - name: Native Windows UDP round trip through Wintun
-        if: matrix.os == 'windows-latest' && matrix.features.name == 'default'
+        if: matrix.os == 'windows-latest'
         shell: bash
         timeout-minutes: 5
         run: |
@@ -448,53 +367,6 @@ jobs:
           log="$RUNNER_TEMP/native-wintun-traffic.log"
           cargo test -p tunnel-lattice-backend-windows --features async --lib -- --ignored --exact wintun::traffic_test::real_udp_datagram_round_trips_through_native_wintun --test-threads=1 2>&1 | tee "$log"
           grep -Eq '^test result: ok\. 1 passed;' "$log"
-
-      # Stages (does not install) the tap-windows6 `tap0901` driver package
-      # in the driver store. tun-rs's TAP open, and the backend's host-level
-      # driver lookup, search the store for a compatible driver with
-      # hardware id tap0901 and create their own adapter, so no adapter is
-      # created here (`devcon install`/`tapctl create` would leave an extra
-      # one behind and break the leak check below). Pinned to 9.27.0, the
-      # latest release, by SHA-256; the catalog must carry a valid
-      # Authenticode signature. The package is attestation-signed for
-      # Windows 10/11 client; the Server-based hosted image loads it because
-      # it runs with test signing on (printed below for the log). MUST stay
-      # after the `windows_missing_driver_` step, which asserts the driver
-      # is absent.
-      - name: Stage the tap-windows6 driver (tap0901) in the driver store (Windows)
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: |
-          $version = '9.27.0'
-          $sha256  = '36E2609B7CEEFEDCB978CE5C48CAF9E0E5AF83423717C4E2E3C1D7EBCA8F62A5'
-          $zip = Join-Path $env:RUNNER_TEMP 'tap-windows6.zip'
-          $dir = Join-Path $env:RUNNER_TEMP 'tap-windows6'
-          Invoke-WebRequest -Uri "https://github.com/OpenVPN/tap-windows6/releases/download/$version/dist.win10.zip" -OutFile $zip
-          $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash
-          if ($got -ne $sha256) { throw "tap-windows6 $version checksum mismatch: $got" }
-          Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
-          $amd64 = Join-Path $dir 'dist.win10\amd64'
-          $sig = Get-AuthenticodeSignature -LiteralPath (Join-Path $amd64 'tap0901.cat')
-          if ($sig.Status -ne 'Valid') { throw "tap0901.cat signature is $($sig.Status): $($sig.StatusMessage)" }
-          bcdedit /enum '{current}' | Select-String -Pattern 'testsigning'
-          pnputil /add-driver (Join-Path $amd64 'OemVista.inf')
-          if ($LASTEXITCODE -notin 0, 3010) { throw "pnputil /add-driver failed with exit code $LASTEXITCODE" }
-          # One `pnputil /enum-drivers` block per package; require the one
-          # this step staged (its original INF name, the provider its INF
-          # declares, and its version), not just any package once called
-          # OemVista.inf.
-          $blocks = (pnputil /enum-drivers | Out-String) -split '\r?\n\s*\r?\n'
-          $staged = @($blocks | Where-Object {
-            $_ -match '(?im)^\s*Original Name:\s*oemvista\.inf\s*$' -and
-            $_ -match '(?im)^\s*Provider Name:\s*TAP-Windows Provider V9\s*$' -and
-            $_ -match "(?im)^\s*Driver Version:.*\b$([regex]::Escape($version))\.0\s*$"
-          })
-          if ($staged.Count -eq 0) {
-            pnputil /enum-drivers /class Net
-            throw "tap-windows6 $version (tap0901) not found in the driver store after pnputil /add-driver"
-          }
-          $staged | Write-Host
-          exit 0
 
       # Baseline for the "No TUN/TAP device left behind (Linux)" check
       # below: whatever TUN/TAP devices the runner image already has.
@@ -504,36 +376,18 @@ jobs:
           ip -d -o link show | grep -E '\btun type (tun|tap)\b' | awk -F': ' '{print $2}' | sort > "$RUNNER_TEMP/tuntap-before.txt" || true
           cat "$RUNNER_TEMP/tuntap-before.txt"
 
-      # `-p tunnel-lattice-backend-tunrs` only: `privileged_tests` lives
-      # there, and building the rest of the workspace under `sudo`/as
-      # Administrator is unnecessary privilege widening for no benefit.
-      # The `persist_cross_process_` steps belong to the `persistence` job
-      # below (they are no-ops without its environment variable anyway).
-      - name: cargo test -p tunnel-lattice-backend-tunrs -- --ignored (Linux/macOS, sudo)
-        if: matrix.os != 'windows-latest'
-        run: sudo env "PATH=$PATH" "HOME=$HOME" cargo test -p tunnel-lattice-backend-tunrs ${{ matrix.features.flags }} -- --ignored --skip persist_cross_process_ --nocapture
-
-      # The facade's own `privileged_tests` on a real device, in every
-      # feature set: the exact `capabilities()` sets for TUN and TAP, and
-      # with an async feature `packet_stream` dispatch and `send_async`.
-      # Unit tests only (`--lib`): the integration tests and doctests need
-      # no privilege and already run in the `ci` job.
-      - name: cargo test -p tunnel-lattice --lib -- --ignored (Linux/macOS, sudo)
-        if: matrix.os != 'windows-latest'
-        run: sudo env "PATH=$PATH" "HOME=$HOME" cargo test -p tunnel-lattice --lib ${{ matrix.features.facade_flags }} -- --ignored --nocapture
-
       # The native Linux backend has its own real-device tests. Run them
       # once, serially: packet tests configure routes in the host namespace.
       # Bound the run because a regression could otherwise leave recv blocked.
       - name: Native Linux backend real-device tests
-        if: matrix.os == 'ubuntu-latest' && matrix.features.name == 'default'
+        if: matrix.os == 'ubuntu-latest'
         timeout-minutes: 10
         run: sudo env "PATH=$PATH" "HOME=$HOME" cargo test -p tunnel-lattice-backend-linux --lib -- --ignored --test-threads=1 --nocapture
 
       # Exercise cancellation and deletion with the runtime-independent
-      # reactor on real TUN devices; Tokio is used by these tests only.
+      # reactor on real TUN devices.
       - name: Native Linux async real-device tests
-        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && matrix.features.name == 'default' }}
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' }}
         timeout-minutes: 5
         shell: bash
         run: |
@@ -548,7 +402,7 @@ jobs:
       # The experimental Darwin backend uses a native utun control socket.
       # Exercise its private lifecycle and snapshot tests once on macOS.
       - name: Native Linux facade real-device test
-        if: matrix.os == 'ubuntu-latest' && matrix.features.name == 'default'
+        if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: |
           set -o pipefail
@@ -557,7 +411,7 @@ jobs:
           grep -Eq '^test result: ok\. 1 passed;' "$log"
 
       - name: Native Darwin TAP paired control
-        if: ${{ !cancelled() && matrix.os == 'macos-latest' && matrix.features.name == 'default' }}
+        if: ${{ !cancelled() && matrix.os == 'macos-latest' }}
         shell: bash
         timeout-minutes: 5
         run: |
@@ -567,7 +421,7 @@ jobs:
           grep -Eq '^test result: ok\. 1 passed;' "$log"
 
       - name: Native Darwin BPF Ethernet round trip
-        if: ${{ !cancelled() && matrix.os == 'macos-latest' && matrix.features.name == 'default' }}
+        if: ${{ !cancelled() && matrix.os == 'macos-latest' }}
         shell: bash
         timeout-minutes: 5
         run: |
@@ -577,12 +431,12 @@ jobs:
           grep -Eq '^test result: ok\. 1 passed;' "$log"
 
       - name: Native Darwin backend real-device tests
-        if: ${{ !cancelled() && matrix.os == 'macos-latest' && matrix.features.name == 'default' }}
+        if: ${{ !cancelled() && matrix.os == 'macos-latest' }}
         timeout-minutes: 5
         run: sudo env "PATH=$PATH" "HOME=$HOME" cargo test -p tunnel-lattice-backend-darwin --lib -- --ignored --test-threads=1 --nocapture
 
       - name: Native macOS facade real-device test
-        if: ${{ !cancelled() && matrix.os == 'macos-latest' && matrix.features.name == 'default' }}
+        if: ${{ !cancelled() && matrix.os == 'macos-latest' }}
         timeout-minutes: 5
         shell: bash
         run: |
@@ -592,7 +446,7 @@ jobs:
           grep -Eq '^test result: ok\. 2 passed;' "$log"
 
       - name: Native Darwin async utun cancellation and UDP
-        if: ${{ !cancelled() && matrix.os == 'macos-latest' && matrix.features.name == 'default' }}
+        if: ${{ !cancelled() && matrix.os == 'macos-latest' }}
         timeout-minutes: 5
         shell: bash
         run: |
@@ -633,39 +487,6 @@ jobs:
             exit 1
           fi
 
-      # windows-latest runners already execute as Administrator; opening a
-      # TUN/TAP device there does not need an explicit elevation step the
-      # way `sudo` provides one on Linux/macOS. The missing-driver tests ran
-      # in their own step above and no longer hold once wintun is on PATH
-      # and the TAP driver is staged. The Windows TAP tests (`windows_tap_`)
-      # serialize themselves on a test-local mutex, so the default parallel
-      # test threads are safe.
-      - name: Named TUN/TAP and remaining tun-rs privileged tests (Windows)
-        if: matrix.os == 'windows-latest'
-        shell: bash
-        run: bash scripts/check-windows-tunrs-real.sh ${{ matrix.features.flags }}
-
-      # Runs after "Download wintun.dll" and after staging the TAP driver:
-      # these open TUN and TAP devices, and the capability tests expect
-      # `TAP_DEVICES` to be reported.
-      - name: cargo test -p tunnel-lattice --lib -- --ignored (Windows)
-        if: matrix.os == 'windows-latest'
-        run: cargo test -p tunnel-lattice --lib ${{ matrix.features.facade_flags }} -- --ignored --nocapture
-
-      # Every TAP adapter the privileged tests create is non-persistent and
-      # removed when its handle drops. Fails the job if a tap0901 device is
-      # left on the runner, also after a failed test run.
-      - name: No TAP-Windows adapter left behind (Windows)
-        if: ${{ !cancelled() && matrix.os == 'windows-latest' }}
-        shell: pwsh
-        run: |
-          $left = @(Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { @($_.HardwareID) -match '(?i)^(root\\)?tap0901$' })
-          if ($left.Count -gt 0) {
-            $left | Format-Table Status, FriendlyName, InstanceId -AutoSize | Out-String | Write-Host
-            Write-Host "::error::TAP-Windows adapters left behind by the privileged tests"
-            exit 1
-          }
-
       # The same for Wintun (hardware id `Wintun`): an adapter is removed
       # when the handle that created it drops; one that adopted an existing
       # adapter leaves it to its creator. Fails the job if a Wintun adapter
@@ -685,36 +506,6 @@ jobs:
             exit 1
           }
 
-      # The facade's Windows concurrency test adds an inbound ICMP echo
-      # firewall rule named `tunnel-lattice-test-echo-<address>` (netsh's
-      # `name=` is the rule's display name) and removes it on every exit
-      # path. Fails the job if one is left on the runner, also after a
-      # failed test run.
-      - name: No test firewall rule left behind (Windows)
-        if: ${{ !cancelled() && matrix.os == 'windows-latest' }}
-        shell: pwsh
-        run: |
-          $left = @(Get-NetFirewallRule -DisplayName 'tunnel-lattice-test-echo-*' -ErrorAction SilentlyContinue)
-          if ($left.Count -gt 0) {
-            $left | Format-Table DisplayName, Direction, Action, Enabled -AutoSize | Out-String | Write-Host
-            Write-Host "::error::firewall rules left behind by the privileged tests"
-            exit 1
-          }
-
-      # On a failure, records why a driver might not have loaded: test
-      # signing, the staged packages, devices with a problem code, Code
-      # Integrity events, and the tail of the SetupAPI device log.
-      - name: TAP driver diagnostics (Windows, on failure)
-        if: ${{ failure() && matrix.os == 'windows-latest' }}
-        shell: pwsh
-        run: |
-          bcdedit /enum '{current}'
-          pnputil /enum-drivers /class Net
-          pnputil /enum-devices /class Net /problem
-          Get-WinEvent -LogName 'Microsoft-Windows-CodeIntegrity/Operational' -MaxEvents 30 -ErrorAction SilentlyContinue | Format-List TimeCreated, Id, Message
-          Get-Content -Tail 200 "$env:windir\INF\setupapi.dev.log"
-          exit 0
-
   # Linux device persistence across processes. Destructive on purpose, so
   # it runs in its own job (its own runner) rather than inside the
   # `privileged` job: process A creates a TUN device, marks it persistent,
@@ -726,18 +517,8 @@ jobs:
   # ignored tests, which do nothing unless `TL_PERSIST_CROSS_PROCESS_NAME`
   # is set. A final step deletes the device whatever happened before it.
   persistence:
-    name: persistence (ubuntu-latest, ${{ matrix.features.name }})
+    name: persistence (ubuntu-latest)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        features:
-          - name: default
-            flags: ""
-          - name: async-io
-            flags: "--no-default-features --features tunnel-lattice-backend-tunrs/async-io"
-          - name: tokio
-            flags: "--no-default-features --features tunnel-lattice-backend-tunrs/tokio"
     env:
       TL_DEVICE: tlxproc0
     steps:
@@ -750,11 +531,11 @@ jobs:
       # `privileged` job's backend and facade test binaries.
       - uses: Swatinem/rust-cache@v2.9.3
         with:
-          key: persistence-${{ matrix.features.name }}
+          key: persistence-native
 
       # Built unprivileged first, so the two `sudo` runs below only execute.
       - name: Build the backend's unit-test binary
-        run: cargo test -p tunnel-lattice-backend-tunrs --lib ${{ matrix.features.flags }} --no-run
+        run: cargo test -p tunnel-lattice-backend-linux --lib --no-run
 
       - name: The device does not exist yet
         run: |
@@ -771,7 +552,7 @@ jobs:
           set -o pipefail
           log="$RUNNER_TEMP/persist-a.log"
           sudo env "PATH=$PATH" "HOME=$HOME" "TL_PERSIST_CROSS_PROCESS_NAME=$TL_DEVICE" \
-            cargo test -p tunnel-lattice-backend-tunrs --lib ${{ matrix.features.flags }} -- \
+            cargo test -p tunnel-lattice-backend-linux --lib -- \
             --ignored --exact privileged_tests::persist_cross_process_step_a_create_and_persist --nocapture 2>&1 | tee "$log"
           grep -Eq '^test result: ok\. 1 passed;' "$log" || { echo "::error::process A did not report exactly one passed test"; exit 1; }
 
@@ -797,7 +578,7 @@ jobs:
           set -o pipefail
           log="$RUNNER_TEMP/persist-b.log"
           sudo env "PATH=$PATH" "HOME=$HOME" "TL_PERSIST_CROSS_PROCESS_NAME=$TL_DEVICE" "TL_PERSIST_CROSS_PROCESS_INDEX=$TL_DEVICE_INDEX" \
-            cargo test -p tunnel-lattice-backend-tunrs --lib ${{ matrix.features.flags }} -- \
+            cargo test -p tunnel-lattice-backend-linux --lib -- \
             --ignored --exact privileged_tests::persist_cross_process_step_b_re_attach_and_unpersist --nocapture 2>&1 | tee "$log"
           grep -Eq '^test result: ok\. 1 passed;' "$log" || { echo "::error::process B did not report exactly one passed test"; exit 1; }
 

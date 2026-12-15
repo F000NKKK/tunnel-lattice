@@ -26,7 +26,7 @@
 # отключает эту проверку полностью.
 #
 # Примеры:
-#   ./scripts/release.sh tunnel-lattice-core --minor    # каскад: core → model → platform → async → backend-tunrs → facade
+#   ./scripts/release.sh tunnel-lattice-core --minor    # каскад: core → model → platform → async → native backends → facade
 #   ./scripts/release.sh tunnel-lattice --patch         # patch: ссылки совместимы, каскада нет
 #   ./scripts/release.sh tunnel-lattice-model           # без бампа: публикует текущую версию, если ещё не на crates.io
 #   ./scripts/release.sh --publish-all           # весь воркспейс как есть, публикует неопубликованное

@@ -13,7 +13,6 @@ CORE = FACADE + "-core"
 MODEL = FACADE + "-model"
 PLATFORM = FACADE + "-platform"
 COORD = FACADE + "-async"
-TUNRS = FACADE + "-backend-tunrs"
 LINUX = FACADE + "-backend-linux"
 DARWIN = FACADE + "-backend-darwin"
 WINDOWS = FACADE + "-backend-windows"
@@ -33,20 +32,11 @@ def edge(name, cfg=None, optional=False, kind="normal"):
 UNIX = 'cfg(any(target_os = "linux", target_os = "macos"))'
 WIN = 'cfg(windows)'
 BASE = {edge(CORE), edge(MODEL), edge(PLATFORM)}
-# Legacy tun-rs/foreign executor integration is migration debt, not a new
-# architectural baseline for the native adapters.
 POLICY = {
     CORE: set(),
     MODEL: {edge(CORE), edge("link-lattice-model")},
     PLATFORM: {edge(CORE), edge("bitflags"), edge("libc", target("linux"), kind="dev")},
     COORD: {edge(ASYNC), edge(CORE), edge(PLATFORM), edge("futures"), edge("criterion", kind="dev")},
-    TUNRS: BASE | {
-        edge("tun-rs"), edge("futures", optional=True), edge("tokio", optional=True),
-        edge(PLATFORM, target("linux")), edge("libc", UNIX),
-        edge("blocking", target("macos"), True), edge("libloading", target("windows")),
-        edge("windows-sys", target("windows")), edge(COORD, kind="dev"),
-        edge("futures", kind="dev"), edge(ASYNC, target("linux"), kind="dev"),
-    },
     LINUX: BASE | {edge("link-lattice-backend-linux", target("linux")),
                    edge(ASYNC, target("linux"), True), edge("libc", target("linux"))},
     DARWIN: BASE | {edge("link-lattice-backend-darwin", target("macos")),
@@ -54,25 +44,17 @@ POLICY = {
                     edge(ASYNC, target("linux"), kind="dev"), edge("libc", target("linux"), kind="dev")},
     WINDOWS: BASE | {edge(ASYNC, optional=True), edge(ASYNC, WIN, True),
                       edge("libloading", WIN), edge("windows-sys", WIN)},
-    FACADE: BASE | {edge(TUNRS, optional=True), edge(COORD, optional=True),
-                     edge("tokio", optional=True), edge("futures", kind="dev"),
-                     edge(COORD, kind="dev"),
+    FACADE: BASE | {edge(COORD, optional=True), edge("futures", kind="dev"),
                      *(edge(backend, target(os), True) for os, backend in BACKENDS.items())},
 }
 FEATURES = {
     MODEL: {"backend": set()},
     PLATFORM: {"async": set(), "backend": set(), "offload": {"backend"}},
     COORD: {os: {f"{ASYNC}/{os}"} for os in BACKENDS},
-    TUNRS: {"async": {f"{PLATFORM}/async", "dep:futures", "dep:blocking"},
-            "async-io": {"async", "tun-rs/async_io"},
-            "tokio": {"async", "tun-rs/async_tokio", "dep:tokio"}},
     **{backend: {"async": {f"{PLATFORM}/async", f"dep:{ASYNC}"}}
        for backend in BACKENDS.values()},
     FACADE: {
-        "default": {"tun-rs"}, "tun-rs": {f"dep:{TUNRS}"},
         "async": {f"dep:{COORD}", f"{PLATFORM}/async"},
-        "async-io": {"async", f"{TUNRS}?/async-io"},
-        "tokio": {"async", f"{TUNRS}?/tokio", "dep:tokio"},
         **{os: {f"dep:{backend}", f"{backend}/async", "async", f"{COORD}/{os}"}
            for os, backend in BACKENDS.items()},
     },
@@ -80,28 +62,19 @@ FEATURES = {
 DEP_FEATURES = {
     (COORD, edge(PLATFORM)): {"async"},
     (COORD, edge("criterion", kind="dev")): {"cargo_bench_support"},
-    **{(backend, edge(MODEL)): {"backend"} for backend in (TUNRS, LINUX, DARWIN, WINDOWS)},
-    (TUNRS, edge(PLATFORM)): {"backend"},
-    (TUNRS, edge(PLATFORM, target("linux"))): {"backend", "offload"},
+    **{(backend, edge(MODEL)): {"backend"} for backend in (LINUX, DARWIN, WINDOWS)},
     (LINUX, edge(PLATFORM)): {"backend", "offload"},
     (DARWIN, edge(PLATFORM)): {"backend"},
-    (TUNRS, edge("tokio", optional=True)): {"rt", "rt-multi-thread", "net"},
-    (FACADE, edge("tokio", optional=True)): {"rt", "rt-multi-thread"},
-    (TUNRS, edge(ASYNC, target("linux"), kind="dev")): {"linux"},
     (DARWIN, edge(ASYNC, target("linux"), kind="dev")): {"linux"},
     (LINUX, edge(ASYNC, target("linux"), True)): {"linux"},
     (DARWIN, edge(ASYNC, target("macos"), True)): {"macos"},
     (WINDOWS, edge(ASYNC, WIN, True)): {"windows"},
-    (TUNRS, edge("windows-sys", target("windows"))): {
-        "Win32_Devices_DeviceAndDriverInstallation", "Win32_Foundation",
-        "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis"},
     (WINDOWS, edge("windows-sys", WIN)): {
         "Win32_Foundation", "Win32_NetworkManagement_IpHelper",
         "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_System_Threading"},
 }
 NO_DEFAULTS = {
-    (COORD, edge("criterion", kind="dev")), (TUNRS, edge("tun-rs")),
-    (TUNRS, edge("tokio", optional=True)), (FACADE, edge("tokio", optional=True)),
+    (COORD, edge("criterion", kind="dev")),
 }
 
 
@@ -220,15 +193,15 @@ class BoundaryTests(unittest.TestCase):
         self.assertTrue(any("workspace member" in e for e in violations(self.data)))
 
     def test_default_preserved(self):
-        self.package(FACADE)["features"]["default"] = []
+        self.package(FACADE)["features"]["default"] = ["linux"]
         self.assertTrue(any("feature 'default'" in e for e in violations(self.data)))
 
     def test_native_no_foreign_runtime(self):
         self.package(FACADE)["features"]["linux"].append("tokio")
         self.assertTrue(any("feature 'linux'" in e for e in violations(self.data)))
 
-    def test_tunrs_weak_forwarding(self):
-        self.package(FACADE)["features"]["async-io"] = ["async", f"{TUNRS}/async-io"]
+    def test_legacy_runtime_feature_cannot_reappear(self):
+        self.package(FACADE)["features"]["async-io"] = ["async"]
         self.assertTrue(any("feature 'async-io'" in e for e in violations(self.data)))
 
     def test_native_target(self):
@@ -243,9 +216,11 @@ class BoundaryTests(unittest.TestCase):
         self.dependency(WINDOWS, ASYNC, target=WIN)["features"] = ["linux"]
         self.assertTrue(any("feature requests" in e for e in violations(self.data)))
 
-    def test_legacy_defaults(self):
-        self.dependency(TUNRS, "tun-rs")["uses_default_features"] = True
-        self.assertTrue(any("default feature policy" in e for e in violations(self.data)))
+    def test_comparison_backend_stays_out_of_the_workspace(self):
+        self.package(FACADE)["dependencies"].append({
+            "name": "tun-rs", "kind": None, "optional": True, "target": None,
+        })
+        self.assertTrue(any("forbidden" in e for e in violations(self.data)))
 
     def test_platform_test_dependency_stays_dev(self):
         self.dependency(PLATFORM, "libc", kind="dev", target=target("linux"))["kind"] = None
