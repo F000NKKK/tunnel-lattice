@@ -42,7 +42,7 @@ serde_json = "1.0.151"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tunnel-lattice = { path = "../../crates/tunnel-lattice", default-features = false, optional = true }
-async-lattice = { git = "https://github.com/F000NKKK/async-lattice", rev = "2978c29561ec2804c4c0250a565d37c34df95af5", version = "0.1.0", features = ["native"], optional = true }
+async-lattice = { git = "https://github.com/F000NKKK/async-lattice", rev = "622e66f6cd1ae957a2ad5fba9d0c50a7dac15315", version = "0.1.0", features = ["native"], optional = true }
 futures-util = { version = "0.3.34", default-features = false, features = ["std"], optional = true }
 
 [[bin]]
