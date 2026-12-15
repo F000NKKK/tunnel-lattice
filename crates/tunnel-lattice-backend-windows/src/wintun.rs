@@ -319,7 +319,7 @@ impl ManagedSession {
 #[cfg(all(test, feature = "async"))]
 mod traffic_test;
 
-/// Shared asynchronous data plane. Native packet operations and lifecycle
+/// Shared asynchronous data plane. Native packet admission and lifecycle
 /// transitions use the same short-lived mutex; no guard crosses an await.
 /// A generation identifies a running session, even across a rapid Down/Up.
 /// Only one reader may arm the auto-reset event, but queued readers can be

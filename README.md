@@ -8,6 +8,11 @@ Native Rust TUN/TAP devices on the caller's Async Lattice reactor.
 | `macos` | utun and feth/BPF | Automatically named TUN and TAP; no Linux persistence or multi-queue |
 | `windows` | Wintun | TUN; supply a trusted Wintun DLL. Native Windows TAP is not available. |
 
+The concrete Windows backend's `WindowsDevice::recv_packet` returns a
+move-only `WindowsPacket` retaining the driver receive slot. Borrow its
+bytes directly; release before bringing the device Down. This is native
+receive ownership, not a guarantee of zero-copy transmit or generic streams.
+
 There is no default backend. Enable the feature for the target OS, or
 construct `Tunnel::new` with your own implementation of the platform
 traits. `tun-rs`, Tokio and async-io are not library dependencies; the

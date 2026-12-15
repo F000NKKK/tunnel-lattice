@@ -46,6 +46,15 @@ the slot. An async send borrows the caller's bytes. Packet operations keep
 packet boundaries: a caller may use only received prefixes and must handle
 short batch progress without resending the accepted prefix.
 
+The native Wintun backend also exposes `WindowsDevice::recv_packet` (TL-A-14).
+Its move-only `WindowsPacket` borrows the driver's ring bytes and retains
+session ownership until release, even across threads or after device drop.
+No staging allocation or payload copy is needed on this receive path. A
+Down transition fails with `InvalidState` while a packet owns a ring slot;
+release it before retrying. The existing generic packet stream still copies
+from Wintun into its pool, and transmit uses the separate Wintun send ring.
+Kernel/device copies and transmit are not covered by this guarantee.
+
 Native async paths should be preferred. The separate blocking adapter for a
 caller-supplied synchronous provider uses a bounded worker and cannot
 interrupt a provider blocked in a native receive by itself. That limitation
