@@ -1883,7 +1883,10 @@ mod tests {
 
         assert!(matches!(buf.retain_range(0..6), Err(Error::InvalidState)));
         let reversed = std::ops::Range { start: 4, end: 3 };
-        assert!(matches!(buf.retain_range(reversed), Err(Error::InvalidState)));
+        assert!(matches!(
+            buf.retain_range(reversed),
+            Err(Error::InvalidState)
+        ));
         assert_eq!(&*buf, b"cdefg");
         assert_eq!(buf.as_ptr(), original.wrapping_add(2));
 

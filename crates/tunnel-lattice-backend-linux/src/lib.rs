@@ -39,18 +39,16 @@ use tunnel_lattice_core::{Error, Result};
 use tunnel_lattice_model::backend::{
     ApplyTarget, HostOs, admin_from_if_flags, apply_patch, precheck_open,
 };
-use tunnel_lattice_model::{
-    Device, DeviceConfig, DeviceConfigPatch, DeviceId, DeviceKind,
-};
+use tunnel_lattice_model::{Device, DeviceConfig, DeviceConfigPatch, DeviceId, DeviceKind};
 use tunnel_lattice_platform::{
     Capability, CapabilityProvider, DeviceMutator, DeviceObserver, DeviceProvider,
     MultiQueueProvider, PacketIo, PersistentDevice,
 };
 
 use control::{LinkChange, LinkQuery, RouteSocket};
+use errno::{Class, Op};
 #[cfg(test)]
 use tunnel_lattice_model::MacAddress;
-use errno::{Class, Op};
 
 /// The native Linux backend.
 ///

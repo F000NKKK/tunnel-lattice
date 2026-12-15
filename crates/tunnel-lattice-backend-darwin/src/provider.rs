@@ -176,7 +176,8 @@ impl DeviceProvider for DarwinBackend {
             DeviceKind::Tun => {
                 let utun = Utun::open().map_err(|err| map_error(err, false, false))?;
                 let name = utun.name().map_err(|err| map_error(err, false, false))?;
-                let index = crate::observe::index(&name).map_err(|err| map_error(err, false, false))?;
+                let index =
+                    crate::observe::index(&name).map_err(|err| map_error(err, false, false))?;
                 (NativeDevice::Tun(utun), DeviceId::new(u64::from(index)))
             }
             DeviceKind::Tap => {
@@ -292,14 +293,10 @@ impl DeviceObserver for DarwinDevice {
             }
             NativeDevice::Tap(tap) => {
                 let (name, mtu, admin) = tap.snapshot()?;
-                Ok(tunnel_lattice_model::Device::new(
-                    self.id,
-                    name,
-                    DeviceKind::Tap,
-                    mtu,
-                    admin,
+                Ok(
+                    tunnel_lattice_model::Device::new(self.id, name, DeviceKind::Tap, mtu, admin)
+                        .with_mac(tap.mac()?),
                 )
-                .with_mac(tap.mac()?))
             }
         }
     }

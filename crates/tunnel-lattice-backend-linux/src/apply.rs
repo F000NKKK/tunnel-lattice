@@ -49,8 +49,7 @@ impl ApplySteps for LinkSteps<'_> {
     }
 
     fn set_mac(&mut self, mac: MacAddress) -> Result<()> {
-        self.socket
-            .set_link(self.index, LinkChange::Mac(mac))
+        self.socket.set_link(self.index, LinkChange::Mac(mac))
     }
 
     fn set_up(&mut self, up: bool) -> Result<()> {

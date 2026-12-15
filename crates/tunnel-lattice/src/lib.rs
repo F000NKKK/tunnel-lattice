@@ -1820,7 +1820,11 @@ mod native_darwin_facade_tests {
         let tunnel = Tunnel::with_reactor(reactor);
         let mac = MacAddress::new([2, 0x4c, 0x41, 0x54, 0, 2]);
         let device = tunnel
-            .open(DeviceConfig::new(DeviceKind::Tap).with_mtu(1400).with_mac(mac))
+            .open(
+                DeviceConfig::new(DeviceKind::Tap)
+                    .with_mtu(1400)
+                    .with_mac(mac),
+            )
             .unwrap();
         let before = device.snapshot().unwrap();
         assert_eq!(before.kind, DeviceKind::Tap);
