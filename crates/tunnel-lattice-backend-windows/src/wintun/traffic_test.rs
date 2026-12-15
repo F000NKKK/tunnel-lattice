@@ -1,7 +1,7 @@
 //! Privileged Windows CI: round-trip UDP through both native Wintun rings
 //! without tun-rs or an external endpoint.
 
-use super::{Adapter, Api, Session};
+use super::{Adapter, Api, ManagedSession, SharedSession, WindowsDevice};
 use std::{
     io,
     net::{Ipv4Addr, SocketAddrV4, UdpSocket},
@@ -181,7 +181,14 @@ fn real_udp_datagram_round_trips_through_native_wintun() {
     let api = unsafe { Api::load(Path::new(&path)) }.unwrap();
     let name = format!("lattice-traffic-{}", std::process::id());
     let adapter = Adapter::create(api, &name, "Lattice").unwrap();
-    let mut session = Session::start(adapter.clone(), 0x20_000).unwrap();
+    let reactor = async_lattice::native::Reactor::new().unwrap();
+    let device = WindowsDevice {
+        id: adapter.snapshot().unwrap().id,
+        shared: SharedSession::new(
+            ManagedSession::start(adapter.clone(), 0x20_000).unwrap(),
+            reactor.clone(),
+        ),
+    };
     let address = TestAddress::create(adapter.luid().unwrap()).unwrap();
     let index = address.ready_index();
     let socket = UdpSocket::bind(SocketAddrV4::new(LOCAL, 0)).unwrap();
@@ -194,25 +201,45 @@ fn real_udp_datagram_round_trips_through_native_wintun() {
     let payload = format!("Wintun native UDP proof {}", std::process::id());
     assert_eq!(socket.send(payload.as_bytes()).unwrap(), payload.len());
 
-    let reactor = async_lattice::native::Reactor::new().unwrap();
-    let mut frame = vec![0; u16::MAX as usize];
     let cutoff = Instant::now() + Duration::from_secs(5);
-    let ip_len = loop {
+    let packet = loop {
         assert!(
             Instant::now() < cutoff,
             "no matching UDP datagram in Wintun ring"
         );
-        let len = reactor
-            .block_on_until(cutoff, session.recv_async(&reactor, &mut frame))
+        let packet = reactor
+            .block_on_until(cutoff, device.recv_packet())
             .expect("wait for a packet on the test-only Wintun adapter")
             .unwrap();
-        if received_udp(&frame[..len], local_port, payload.as_bytes()) {
-            break usize::from(u16::from_be_bytes([frame[2], frame[3]]));
+        if received_udp(packet.as_ref(), local_port, payload.as_bytes()) {
+            break packet;
         }
     };
 
+    assert!(matches!(
+        device.shared.set_up(false),
+        Err(tunnel_lattice_core::Error::InvalidState)
+    ));
+    let address = packet.as_ref().as_ptr() as usize;
+    let packet = std::thread::spawn(move || {
+        assert_eq!(packet.as_ref().as_ptr() as usize, address);
+        packet
+    })
+    .join()
+    .unwrap();
+    // Receive needs no copy. The reply is an independent TX packet, which
+    // Wintun's distinct transmit ring still requires us to construct.
+    let mut frame = packet.as_ref().to_vec();
+    drop(packet);
+    let ip_len = usize::from(u16::from_be_bytes([frame[2], frame[3]]));
     reply_to_probe(&mut frame[..ip_len]);
-    assert_eq!(session.try_send(&frame[..ip_len]).unwrap(), ip_len);
+    assert_eq!(
+        reactor
+            .block_on_until(cutoff, device.shared.send(&frame[..ip_len]))
+            .unwrap()
+            .unwrap(),
+        ip_len
+    );
     let mut returned = [0; 128];
     let len = socket
         .recv(&mut returned)
@@ -220,4 +247,5 @@ fn real_udp_datagram_round_trips_through_native_wintun() {
     let mut expected = payload.into_bytes();
     expected[0] = b'R';
     assert_eq!(&returned[..len], expected);
+    device.shared.set_up(false).unwrap();
 }

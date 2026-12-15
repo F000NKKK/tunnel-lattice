@@ -29,4 +29,4 @@ mod wintun;
 #[cfg(all(windows, feature = "async"))]
 pub use async_lattice::native::Reactor;
 #[cfg(all(windows, feature = "async"))]
-pub use wintun::{WindowsBackend, WindowsDevice};
+pub use wintun::{WindowsBackend, WindowsDevice, WindowsPacket};

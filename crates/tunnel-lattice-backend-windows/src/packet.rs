@@ -7,6 +7,7 @@
 use std::ffi::c_void;
 use std::io;
 use std::ptr::NonNull;
+use std::sync::Arc;
 
 use crate::lifecycle::{Lifecycle, Session};
 
@@ -92,6 +93,28 @@ impl<A: PacketApi> Drop for Received<'_, A> {
     }
 }
 
+/// Move-only driver-owned receive buffer. Its session stays live until release.
+pub(crate) struct OwnedReceived<A: PacketApi> {
+    session: Arc<Session<A>>,
+    ptr: NonNull<u8>,
+    len: usize,
+}
+
+impl<A: PacketApi> AsRef<[u8]> for OwnedReceived<A> {
+    fn as_ref(&self) -> &[u8] {
+        // SAFETY: this exclusive receive owner retains the session and slot.
+        unsafe { std::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
+    }
+}
+
+impl<A: PacketApi> Drop for OwnedReceived<A> {
+    fn drop(&mut self) {
+        // SAFETY: this owner alone releases the slot, before dropping its
+        // session reference. No public method can transfer or copy the pointer.
+        unsafe { self.session.api().release(self.session.handle(), self.ptr) };
+    }
+}
+
 impl<A: PacketApi> Session<A> {
     /// Attempts one receive without waiting; the returned guard allows a
     /// zero-copy view and retains the slot until the consumer drops it.
@@ -108,6 +131,20 @@ impl<A: PacketApi> Session<A> {
             return Err(ReceiveError::InvalidPacketLength);
         }
         Ok(packet)
+    }
+
+    /// Transfers the live ring slot to an independent session-owning guard.
+    pub(crate) fn try_receive_owned(self: &Arc<Self>) -> Result<OwnedReceived<A>, ReceiveError> {
+        let packet = self.try_receive()?;
+        let owner = OwnedReceived {
+            session: Arc::clone(self),
+            ptr: packet.ptr,
+            len: packet.len,
+        };
+        // Transfer the release obligation, not the packet bytes. No fallible
+        // operation follows acquisition of the independent session reference.
+        std::mem::forget(packet);
+        Ok(owner)
     }
 
     /// Attempts one receive without waiting. An oversized packet is consumed
@@ -208,6 +245,7 @@ mod tests {
         outstanding: bool,
         outgoing: Box<[u8]>,
         released: usize,
+        ended: usize,
         committed: Vec<Vec<u8>>,
         receive_error: Option<i32>,
         allocate_error: Option<i32>,
@@ -219,7 +257,11 @@ mod tests {
 
     impl Lifecycle for Fake {
         unsafe fn close_adapter(&self, _: NonNull<c_void>) {}
-        unsafe fn end_session(&self, _: NonNull<c_void>) {}
+        unsafe fn end_session(&self, _: NonNull<c_void>) {
+            let mut state = self.0.lock().unwrap();
+            assert!(!state.outstanding, "session ended before slot release");
+            state.ended += 1;
+        }
     }
 
     // SAFETY: boxes remain allocated and unmoved for each operation; tests
@@ -270,6 +312,7 @@ mod tests {
             outstanding: false,
             outgoing: Box::default(),
             released: 0,
+            ended: 0,
             committed: Vec::new(),
             receive_error: None,
             allocate_error: None,
@@ -301,6 +344,40 @@ mod tests {
         assert_eq!(api.0.lock().unwrap().released, 0);
         drop(guard);
         assert_eq!(api.0.lock().unwrap().released, 1);
+    }
+
+    #[test]
+    #[allow(clippy::arc_with_non_send_sync)] // Fake handles never leave this thread.
+    fn owned_receive_retains_original_pointer_and_session_until_drop() {
+        let (api, session) = fixture(vec![4, 5, 6]);
+        let address = api.0.lock().unwrap().incoming.as_ptr();
+        let session = Arc::new(session);
+        let packet = session.try_receive_owned().unwrap();
+        assert_eq!(packet.as_ref().as_ptr(), address);
+        assert_eq!(packet.as_ref(), &[4, 5, 6]);
+        assert_eq!(Arc::strong_count(&session), 2);
+        drop(session);
+        assert_eq!(api.0.lock().unwrap().ended, 0);
+        assert_eq!(api.0.lock().unwrap().released, 0);
+        drop(packet);
+        let state = api.0.lock().unwrap();
+        assert_eq!(state.released, 1);
+        assert_eq!(state.ended, 1);
+    }
+
+    #[test]
+    #[allow(clippy::arc_with_non_send_sync)] // Fake handles never leave this thread.
+    fn invalid_owned_receive_releases_slot_without_retaining_session() {
+        let (api, session) = fixture(vec![0; MAX_PACKET + 1]);
+        let session = Arc::new(session);
+        assert!(matches!(
+            session.try_receive_owned(),
+            Err(ReceiveError::InvalidPacketLength)
+        ));
+        assert_eq!(Arc::strong_count(&session), 1);
+        assert_eq!(api.0.lock().unwrap().released, 1);
+        drop(session);
+        assert_eq!(api.0.lock().unwrap().ended, 1);
     }
 
     #[test]
