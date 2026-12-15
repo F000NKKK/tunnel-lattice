@@ -13,3 +13,11 @@ application's reactor; the facade starts no runtime.
 
 See the [workspace documentation](https://github.com/F000NKKK/tunnel-lattice)
 for the platform matrix, the native test commands and the standalone benchmarks.
+
+The unreleased `AsyncPacketSource` trait is re-exported by the facade.
+A supporting native handle returns its concrete packet owner; Wintun
+returns `WindowsPacket`. For an explicit Materia-backed source, construct
+`MateriaPool` and call `Handle::pooled_packet_source`. The resulting
+`MateriaPacket` owns the received range in the original slot. Exhaustion
+is reported before I/O, not hidden by a heap allocation. Existing
+`PacketStream` remains available with its original back-pressure behavior.

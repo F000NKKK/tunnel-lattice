@@ -61,6 +61,17 @@ once, without a temporary contiguous user-space packet. Cancellation can
 occur only before reservation. The source-to-TX-ring copy remains necessary;
 this is not ownership transfer from RX to TX.
 
+`AsyncPacketSource` (TL-A-16) exposes the concrete packet owner through an
+associated type rather than forcing all providers into one allocation type.
+A native Wintun handle returns `WindowsPacket`; a device wrapped with
+`Handle::pooled_packet_source(&pool)` receives into an explicit Materia
+0.2.0 slab lease and returns `Buffer<PoolLease>` with the valid range. The
+adapter never copies packet bytes or starts workers. Pool exhaustion is
+reported before I/O, and cancellation or error drops the lease. A live
+returned owner retains its storage independently of the source. Provider
+framing and offload copies remain separate concerns; the legacy stream
+retains its existing pool and back-pressure policy.
+
 Native async paths should be preferred. The separate blocking adapter for a
 caller-supplied synchronous provider uses a bounded worker and cannot
 interrupt a provider blocked in a native receive by itself. That limitation

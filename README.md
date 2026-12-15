@@ -15,6 +15,15 @@ receive ownership, not a guarantee of zero-copy transmit or generic streams.
 `send_packet_parts` avoids a temporary contiguous packet by writing borrowed
 ranges directly into one driver TX slot; the native ring copy remains.
 
+The unreleased `AsyncPacketSource` contract also exposes native Wintun
+ownership through the facade handle. For borrowed-I/O devices, explicitly
+create a `MateriaPool` (the Mem Materia slab) and use
+`handle.pooled_packet_source(&pool)?.recv_packet().await`. Import
+`AsyncPacketSource` for the method. Exhaustion returns `Error::PoolExhausted`
+without consuming a packet. The returned `MateriaPacket` owns the original
+slot and valid byte range. This adapter does not eliminate copies that
+may occur inside a provider.
+
 There is no default backend. Enable the feature for the target OS, or
 construct `Tunnel::new` with your own implementation of the platform
 traits. `tun-rs`, Tokio and async-io are not library dependencies; the

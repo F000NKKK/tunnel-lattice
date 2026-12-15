@@ -66,7 +66,10 @@ fn moves_original_slot_and_exhaustion_does_not_read() {
     assert_eq!(packet.as_ref(), b"abc");
     assert_eq!(packet.as_ref().as_ptr() as usize, address);
     assert_eq!(device.address.load(Ordering::Relaxed), address);
-    assert!(matches!(ready(source.recv_packet()), Err(Error::PoolExhausted)));
+    assert!(matches!(
+        ready(source.recv_packet()),
+        Err(Error::PoolExhausted)
+    ));
     assert_eq!(device.calls.load(Ordering::Relaxed), 1);
     let packet = std::thread::spawn(move || {
         assert_eq!(packet.as_ref().as_ptr() as usize, address);

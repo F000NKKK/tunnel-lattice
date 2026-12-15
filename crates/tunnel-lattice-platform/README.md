@@ -30,6 +30,10 @@ are available starting with version 0.7.
 This boundary allows the native Linux, Darwin and Wintun providers and
 caller-supplied providers to implement the same packet and device contracts.
 It does not choose an operating system or a runtime.
+The unreleased `AsyncPacketSource` trait (feature `async`) returns a
+concrete move-only packet owner via its associated type. It supports both
+native ring owners and caller-provided pool adapters without adding a
+memory or runtime dependency to this platform crate.
 
 > Application code does not use this crate directly; see the
 > [`tunnel-lattice`](https://crates.io/crates/tunnel-lattice) facade.

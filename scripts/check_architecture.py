@@ -211,6 +211,16 @@ class BoundaryTests(unittest.TestCase):
         self.dependency(FACADE, DARWIN, target=target("macos"))["target"] = None
         self.assertTrue(any("forbidden" in e for e in violations(self.data)))
 
+    def test_materia_stays_in_adapter_layer(self):
+        self.package(PLATFORM)["dependencies"].append({
+            "name": MATERIA, "kind": None, "optional": False, "target": None,
+        })
+        self.assertTrue(any("forbidden" in e for e in violations(self.data)))
+
+    def test_materia_native_feature_only(self):
+        self.dependency(COORD, MATERIA)["features"].append("runtime-dispatch")
+        self.assertTrue(any("feature requests" in e for e in violations(self.data)))
+
     def test_native_optional(self):
         self.dependency(FACADE, LINUX, target=target("linux"))["optional"] = False
         self.assertTrue(any("forbidden" in e for e in violations(self.data)))
