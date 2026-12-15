@@ -21,7 +21,8 @@ The boundary between [Tunnel Lattice](https://github.com/F000NKKK/tunnel-lattice
 domain model and its platform backends: generic provider traits and the
 runtime `Capability` flags. It depends on `tunnel-lattice-core`, never on `tunnel-lattice-model`.
 The optional `offload` feature reuses the canonical IP Lattice Internet
-checksum instead of implementing protocol checksum arithmetic locally.
+checksum and borrowed IPv4/IPv6, TCP/UDP views for transmit coalescing.
+The virtio-net policy remains in this crate.
 
 The `recv_batch` trait methods and `backend` and `offload` support features
 are available starting with version 0.7.

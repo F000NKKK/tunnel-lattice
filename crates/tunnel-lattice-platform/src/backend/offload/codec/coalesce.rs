@@ -1,6 +1,10 @@
 //! Coalescing packet runs into virtio-net super-packets.
 
 use super::*;
+use ip_lattice_ipv4::Ipv4PacketRef;
+use ip_lattice_ipv6::Ipv6PacketRef;
+use transport_lattice_tcp::TcpSegmentRef;
+use transport_lattice_udp::UdpDatagramRef;
 
 /// Header facts of one packet that may join a coalesced run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,41 +28,39 @@ fn coalescible(pkt: &[u8]) -> Option<Flow> {
         return None;
     }
     let ip = ip_version(pkt)?;
-    let (l4_off, proto) = match ip {
+    let (l4_off, proto, transport) = match ip {
         Ip::V4 => {
-            let ihl = usize::from(byte(pkt, 0)? & 0x0f) * 4;
-            let consistent = ihl >= IPV4_MIN_HDR_LEN
-                && usize::from(be16(pkt, 2)?) == pkt.len()
-                && be16(pkt, 6)? & IPV4_FRAGMENT_MASK == 0
-                && checksum(pkt.get(..ihl)?, 0) == 0;
-            if !consistent {
+            let packet = Ipv4PacketRef::parse(pkt).ok()?;
+            if packet.bytes().len() != pkt.len()
+                || packet.is_fragmented()
+                || checksum(packet.header(), 0) != 0
+            {
                 return None;
             }
-            (ihl, byte(pkt, 9)?)
+            (packet.header().len(), packet.protocol(), packet.payload())
         }
         Ip::V6 => {
-            if usize::from(be16(pkt, 4)?) != pkt.len().checked_sub(IPV6_HDR_LEN)? {
+            let packet = Ipv6PacketRef::parse(pkt).ok()?;
+            if packet.bytes().len() != pkt.len() {
                 return None;
             }
-            (IPV6_HDR_LEN, byte(pkt, 6)?)
+            // Offload deliberately does not coalesce extension headers.
+            (IPV6_HDR_LEN, packet.next_header(), packet.payload())
         }
     };
     let (l4, l4_hdr_len, tcp_flags) = match proto {
         PROTO_TCP => {
-            let len = usize::from(byte(pkt, l4_off.checked_add(12)?)? >> 4) * 4;
-            let flags = byte(pkt, l4_off.checked_add(TCP_FLAGS_OFFSET)?)?;
-            if len < TCP_MIN_HDR_LEN
-                || flags & (TCP_FIN | TCP_SYN | TCP_RST | TCP_URG | TCP_CWR) != 0
-            {
+            let segment = TcpSegmentRef::parse(transport).ok()?;
+            let flags = segment.flags();
+            if flags & (TCP_FIN | TCP_SYN | TCP_RST | TCP_URG | TCP_CWR) != 0 {
                 return None;
             }
-            (L4::Tcp, len, flags)
+            (L4::Tcp, transport.len() - segment.payload().len(), flags)
         }
         PROTO_UDP => {
-            let udp_len = usize::from(be16(pkt, l4_off.checked_add(4)?)?);
+            let datagram = UdpDatagramRef::parse(transport).ok()?;
             // A zero UDP checksum means "none"; it cannot be validated.
-            if udp_len != pkt.len().checked_sub(l4_off)? || be16(pkt, l4_off.checked_add(6)?)? == 0
-            {
+            if datagram.bytes().len() != transport.len() || datagram.checksum() == 0 {
                 return None;
             }
             (L4::Udp, UDP_HDR_LEN, 0)

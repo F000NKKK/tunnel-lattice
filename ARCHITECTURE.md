@@ -80,8 +80,9 @@ is not part of the native reactor path.
 Linux offload support preserves the native virtio-net frame contract. Its
 safe codec separates malformed input, unsupported parameters and buffer
 capacity failures. Internet checksum arithmetic is reused directly from the
-canonical IP Lattice model; Tunnel retains only virtio-net framing, split
-and coalescing policy. The engine is tested with injected I/O before real
+canonical IP Lattice model. The transmit coalescing classifier also uses
+canonical borrowed IPv4/IPv6 and TCP/UDP views; Tunnel retains the stricter
+virtio-net framing, split and coalescing policy. The engine is tested with injected I/O before real
 TUN integration tests. No benchmark claim transfers from an older provider
 or another mode without matched workload and measured output.
 
