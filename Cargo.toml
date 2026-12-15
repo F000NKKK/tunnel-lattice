@@ -17,6 +17,7 @@ keywords = ["cross-platform","rust","networking","tunnel","tun"]
 # net-lattice's workspace-dependency pattern (see ARCHITECTURE.md's API
 # Stability Rules for why each crate's version is independent).
 [workspace.dependencies]
+ip-lattice-model = { git = "https://github.com/F000NKKK/ip-lattice", rev = "d849a5f44030981fe79a6efac4752a2584a6914e", version = "0.1.0" }
 link-lattice-backend-linux = { git = "https://github.com/F000NKKK/link-lattice", rev = "b5cffa7b06b389b85d15ca76bc4504a293e4b24e", version = "0.1.0" }
 link-lattice-model = { git = "https://github.com/F000NKKK/link-lattice", rev = "b5cffa7b06b389b85d15ca76bc4504a293e4b24e", version = "0.1.0" }
 link-lattice-backend-darwin = { git = "https://github.com/F000NKKK/link-lattice", rev = "b5cffa7b06b389b85d15ca76bc4504a293e4b24e", version = "0.1.0" }

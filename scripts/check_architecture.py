@@ -36,7 +36,7 @@ BASE = {edge(CORE), edge(MODEL), edge(PLATFORM)}
 POLICY = {
     CORE: set(),
     MODEL: {edge(CORE), edge("link-lattice-model")},
-    PLATFORM: {edge(CORE), edge("bitflags"), edge("libc", target("linux"), kind="dev")},
+    PLATFORM: {edge(CORE), edge("ip-lattice-model", optional=True), edge("bitflags"), edge("libc", target("linux"), kind="dev")},
     COORD: {edge(ASYNC), edge(MATERIA), edge(CORE), edge(PLATFORM), edge("futures"), edge("criterion", kind="dev")},
     LINUX: BASE | {edge("link-lattice-backend-linux", target("linux")),
                    edge(ASYNC, target("linux"), True), edge("libc", target("linux"))},
@@ -50,7 +50,7 @@ POLICY = {
 }
 FEATURES = {
     MODEL: {"backend": set()},
-    PLATFORM: {"async": set(), "backend": set(), "offload": {"backend"}},
+    PLATFORM: {"async": set(), "backend": set(), "offload": {"backend", "dep:ip-lattice-model"}},
     COORD: {os: {f"{ASYNC}/{os}"} for os in BACKENDS},
     **{backend: {"async": {f"{PLATFORM}/async", f"dep:{ASYNC}"}}
        for backend in BACKENDS.values()},
