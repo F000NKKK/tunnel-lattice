@@ -25,8 +25,6 @@
 
 #[cfg(feature = "async")]
 mod async_packet_io;
-#[cfg(feature = "async")]
-mod packet_source;
 #[cfg(feature = "backend")]
 #[cfg_attr(docsrs, doc(cfg(feature = "backend")))]
 pub mod backend;
@@ -36,16 +34,18 @@ mod device_observer;
 mod device_provider;
 mod multi_queue_provider;
 mod packet_io;
+#[cfg(feature = "async")]
+mod packet_source;
 mod persistent_device;
 
 #[cfg(feature = "async")]
 pub use async_packet_io::AsyncPacketIo;
-#[cfg(feature = "async")]
-pub use packet_source::AsyncPacketSource;
 pub use capability::{Capability, CapabilityProvider};
 pub use device_mutator::DeviceMutator;
 pub use device_observer::DeviceObserver;
 pub use device_provider::DeviceProvider;
 pub use multi_queue_provider::MultiQueueProvider;
 pub use packet_io::PacketIo;
+#[cfg(feature = "async")]
+pub use packet_source::AsyncPacketSource;
 pub use persistent_device::PersistentDevice;

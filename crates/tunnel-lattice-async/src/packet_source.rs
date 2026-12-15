@@ -1,10 +1,10 @@
 //! Explicit Materia-backed packet source over borrowed native I/O.
 
+pub use mem_materia::native::SlabPool as MateriaPool;
 use mem_materia::{
     Buffer,
     native::{PoolError, PoolLease},
 };
-pub use mem_materia::native::SlabPool as MateriaPool;
 use tunnel_lattice_core::{Error, Result};
 use tunnel_lattice_platform::{AsyncPacketIo, AsyncPacketSource};
 

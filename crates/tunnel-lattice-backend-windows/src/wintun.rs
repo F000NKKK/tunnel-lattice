@@ -378,7 +378,8 @@ impl SharedSession {
     }
 
     async fn recv(&self, out: &mut [u8]) -> tunnel_lattice_core::Result<usize> {
-        self.recv_with(|session| session.try_receive_into(out)).await
+        self.recv_with(|session| session.try_receive_into(out))
+            .await
     }
 
     async fn recv_with<T>(

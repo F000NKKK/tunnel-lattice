@@ -187,8 +187,8 @@ impl<A: PacketApi> Session<A> {
     pub(crate) fn try_send_parts(&self, packet: &SendParts<'_>) -> Result<usize, SendError> {
         // SAFETY: validation bounds the total length, self retains the
         // session and the native API supplies an exclusive writable slot.
-        let ptr = unsafe { self.api().allocate(self.handle(), packet.len as u32) }
-            .map_err(send_error)?;
+        let ptr =
+            unsafe { self.api().allocate(self.handle(), packet.len as u32) }.map_err(send_error)?;
         let mut offset = 0;
         for part in packet.parts {
             if part.is_empty() {
@@ -584,11 +584,8 @@ mod tests {
             let clock = TestClock::new();
             let start = clock.now();
             let parts: [&[u8]; 3] = [&[2], &[], &[4]];
-            let mut send = Box::pin(session.send_parts_until(
-                &parts,
-                &clock,
-                start + Duration::from_secs(1),
-            ));
+            let mut send =
+                Box::pin(session.send_parts_until(&parts, &clock, start + Duration::from_secs(1)));
             let mut cx = Context::from_waker(Waker::noop());
             assert!(send.as_mut().poll(&mut cx).is_pending());
             assert_eq!(

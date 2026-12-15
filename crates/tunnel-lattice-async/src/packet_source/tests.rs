@@ -25,7 +25,8 @@ impl Device {
 impl AsyncPacketIo for Device {
     async fn recv(&self, bytes: &mut [u8]) -> Result<usize> {
         self.calls.fetch_add(1, Ordering::Relaxed);
-        self.address.store(bytes.as_ptr() as usize, Ordering::Relaxed);
+        self.address
+            .store(bytes.as_ptr() as usize, Ordering::Relaxed);
         match self.mode {
             1 => pending().await,
             2 => Err(Error::Disconnected),
@@ -48,7 +49,10 @@ fn pool() -> MateriaPool {
 
 fn ready<T>(future: impl Future<Output = T>) -> T {
     let mut future = std::pin::pin!(future);
-    match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+    match future
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
         Poll::Ready(value) => value,
         Poll::Pending => panic!("expected immediate completion"),
     }
