@@ -29,8 +29,10 @@
 
 #![warn(missing_docs)]
 
+mod packet_source;
 mod pool;
 
+pub use packet_source::{MateriaPacket, MateriaPool, PooledPacketSource};
 pub use pool::{PacketBuf, PacketPool};
 
 #[cfg(test)]

@@ -12,20 +12,24 @@
 #![warn(missing_docs)]
 
 #[cfg(feature = "async")]
-pub use tunnel_lattice_async::{PacketBuf, PacketPool, PacketStream};
+pub use tunnel_lattice_async::{
+    MateriaPacket, MateriaPool, PacketBuf, PacketPool, PacketStream, PooledPacketSource,
+};
+#[cfg(feature = "async")]
+mod packet_source;
 #[cfg(all(feature = "macos", target_os = "macos"))]
 pub use tunnel_lattice_backend_darwin::{DarwinBackend, DarwinDevice};
 #[cfg(all(feature = "linux", target_os = "linux"))]
 pub use tunnel_lattice_backend_linux::{LinuxBackend, LinuxDevice};
 #[cfg(all(feature = "windows", target_os = "windows"))]
-pub use tunnel_lattice_backend_windows::{WindowsBackend, WindowsDevice};
+pub use tunnel_lattice_backend_windows::{WindowsBackend, WindowsDevice, WindowsPacket};
 pub use tunnel_lattice_core::{Error, PlatformErrorCode, Result};
 pub use tunnel_lattice_model::{
     AdminState, DesiredAdminState, Device, DeviceConfig, DeviceConfigPatch, DeviceId, DeviceKind,
     MacAddress,
 };
 #[cfg(feature = "async")]
-pub use tunnel_lattice_platform::AsyncPacketIo;
+pub use tunnel_lattice_platform::{AsyncPacketIo, AsyncPacketSource};
 pub use tunnel_lattice_platform::{
     Capability, CapabilityProvider, DeviceMutator, DeviceObserver, DeviceProvider,
     MultiQueueProvider, PacketIo, PersistentDevice,

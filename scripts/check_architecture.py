@@ -18,6 +18,7 @@ DARWIN = FACADE + "-backend-darwin"
 WINDOWS = FACADE + "-backend-windows"
 FOUNDATION = CORE
 ASYNC = "async-lattice"
+MATERIA = "mem-materia"
 BACKENDS = {"linux": LINUX, "macos": DARWIN, "windows": WINDOWS}
 
 
@@ -36,7 +37,7 @@ POLICY = {
     CORE: set(),
     MODEL: {edge(CORE), edge("link-lattice-model")},
     PLATFORM: {edge(CORE), edge("bitflags"), edge("libc", target("linux"), kind="dev")},
-    COORD: {edge(ASYNC), edge(CORE), edge(PLATFORM), edge("futures"), edge("criterion", kind="dev")},
+    COORD: {edge(ASYNC), edge(MATERIA), edge(CORE), edge(PLATFORM), edge("futures"), edge("criterion", kind="dev")},
     LINUX: BASE | {edge("link-lattice-backend-linux", target("linux")),
                    edge(ASYNC, target("linux"), True), edge("libc", target("linux"))},
     DARWIN: BASE | {edge("link-lattice-backend-darwin", target("macos")),
@@ -61,6 +62,7 @@ FEATURES = {
 }
 DEP_FEATURES = {
     (COORD, edge(PLATFORM)): {"async"},
+    (COORD, edge(MATERIA)): {"native"},
     (COORD, edge("criterion", kind="dev")): {"cargo_bench_support"},
     **{(backend, edge(MODEL)): {"backend"} for backend in (LINUX, DARWIN, WINDOWS)},
     (LINUX, edge(PLATFORM)): {"backend", "offload"},
@@ -74,6 +76,7 @@ DEP_FEATURES = {
         "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_System_Threading"},
 }
 NO_DEFAULTS = {
+    (COORD, edge(MATERIA)),
     (COORD, edge("criterion", kind="dev")),
 }
 

@@ -46,6 +46,9 @@ pub enum Error {
     /// `recv` with a large enough buffer receives the following packet.
     /// Size buffers with `tunnel_lattice_model::Device::recv_buffer_len`.
     BufferTooSmall,
+    /// A caller-selected packet pool has no available slot. No packet was
+    /// read from the device. Release an owner before retrying.
+    PoolExhausted,
     /// Escape hatch preserving the raw backend-specific error for
     /// diagnostics. Not the primary way consumers are expected to match on
     /// failures.
@@ -135,6 +138,11 @@ impl Error {
         matches!(self, Error::BufferTooSmall)
     }
 
+    /// Returns `true` if this is [`Error::PoolExhausted`].
+    pub const fn is_pool_exhausted(&self) -> bool {
+        matches!(self, Error::PoolExhausted)
+    }
+
     /// Returns `true` if this is [`Error::Platform`].
     pub const fn is_platform(&self) -> bool {
         matches!(self, Error::Platform(_))
@@ -152,6 +160,7 @@ impl fmt::Display for Error {
             Error::Disconnected => write!(f, "device channel disconnected"),
             Error::DriverUnavailable => write!(f, "required driver or runtime is unavailable"),
             Error::BufferTooSmall => write!(f, "receive buffer too small for the packet"),
+            Error::PoolExhausted => write!(f, "packet pool exhausted"),
             Error::Platform(code) => write!(f, "platform error: {code:?}"),
         }
     }
@@ -172,6 +181,7 @@ mod tests {
             (Error::Unsupported, "unsupported operation"),
             (Error::InvalidState, "invalid state"),
             (Error::Disconnected, "device channel disconnected"),
+            (Error::PoolExhausted, "packet pool exhausted"),
             (
                 Error::DriverUnavailable,
                 "required driver or runtime is unavailable",
@@ -241,6 +251,8 @@ mod tests {
         assert!(!Error::Disconnected.is_buffer_too_small());
         assert!(!Error::BufferTooSmall.is_invalid_state());
 
+        assert!(Error::PoolExhausted.is_pool_exhausted());
+        assert!(!Error::InvalidState.is_pool_exhausted());
         assert!(Error::Platform(PlatformErrorCode::Linux(-1)).is_platform());
         assert!(!Error::PermissionDenied.is_platform());
     }

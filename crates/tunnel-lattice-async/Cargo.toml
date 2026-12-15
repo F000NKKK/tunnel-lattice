@@ -19,6 +19,7 @@ macos = ["async-lattice/macos"]
 
 [dependencies]
 async-lattice = { workspace = true }
+mem-materia = { workspace = true, features = ["native"] }
 tunnel-lattice-core = { workspace = true }
 tunnel-lattice-platform = { workspace = true, features = ["async"] }
 

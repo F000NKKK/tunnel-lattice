@@ -47,3 +47,11 @@ impl WindowsDevice {
         self.shared.send_parts(parts).await
     }
 }
+
+impl tunnel_lattice_platform::AsyncPacketSource for WindowsDevice {
+    type Packet = WindowsPacket;
+
+    async fn recv_packet(&self) -> tunnel_lattice_core::Result<Self::Packet> {
+        WindowsDevice::recv_packet(self).await
+    }
+}
