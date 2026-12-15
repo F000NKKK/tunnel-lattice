@@ -860,3 +860,31 @@ Native Linux Tunnel now delegates the namespace-bound rtnetlink socket and
 MAC attribute codec to `link-lattice-backend-linux`. Tunnel only translates
 native errors and retains device lifecycle, patch ordering and compensation.
 The canonical MAC type and native operation tests belong to Link Lattice.
+
+## Executable workspace boundaries and migration debt
+
+The nine-crate graph is checked by [scripts/check_architecture.py](scripts/check_architecture.py).
+Core is independent. Model and Platform remain siblings: Model uses Core
+and the canonical Link model; Platform uses Core and bitflags, with Linux
+libc only in tests. Native backends bind these contracts to target-specific
+system libraries and Async Lattice. The Async adapter remains separate from
+the native device providers; the facade composes them explicitly.
+
+The existing default tun-rs profile and mutually exclusive async-io/Tokio
+compatibility options are inventoried as migration debt, not endorsed as
+new architecture. Native platform features do not select foreign runtime
+features. Native SDK profiles disable facade defaults; existing direct
+Tunnel defaults are preserved until a coordinated migration. Changes to
+legacy declarations, including their retirement, require policy review.
+
+The independent workflow uses MSRV Rust 1.100. Local commands:
+
+```sh
+python3 scripts/check_architecture.py --self-test
+python3 scripts/check_architecture.py
+```
+
+This check verifies declared edges, kinds, targets, optionality, internal
+package identity and requested/default features. It does not replace the
+existing mutually exclusive feature matrix, resolved graph checks or
+privileged device tests, and does not prove retirement of foreign runtimes.
