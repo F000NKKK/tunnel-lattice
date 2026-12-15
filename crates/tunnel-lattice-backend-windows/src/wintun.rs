@@ -429,11 +429,16 @@ impl SharedSession {
     }
 
     async fn send(&self, packet: &[u8]) -> tunnel_lattice_core::Result<usize> {
-        use crate::packet::SendError;
+        self.send_parts(&[packet]).await
+    }
+
+    async fn send_parts(&self, parts: &[&[u8]]) -> tunnel_lattice_core::Result<usize> {
+        use crate::packet::{SendError, SendParts};
         use async_lattice::runtime::race::race;
         use std::time::{Duration, Instant};
         use tunnel_lattice_core::Error;
 
+        let packet = SendParts::new(parts).map_err(map_send)?;
         let generation = self.generation()?;
         let mut backoff = Duration::from_millis(1);
         loop {
@@ -443,7 +448,7 @@ impl SharedSession {
                 if state.0 != generation {
                     return Err(Error::Disconnected);
                 }
-                match state.1.session()?.try_send(packet) {
+                match state.1.session()?.try_send_parts(&packet) {
                     Ok(n) => return Ok(n),
                     Err(SendError::RingFull) => {}
                     Err(error) => return Err(map_send(error)),

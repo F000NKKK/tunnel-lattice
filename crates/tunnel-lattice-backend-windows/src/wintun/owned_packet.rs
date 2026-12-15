@@ -34,4 +34,16 @@ impl WindowsDevice {
             .recv_with(|session| session.try_receive_owned().map(WindowsPacket))
             .await
     }
+
+    /// Sends one packet composed of immutable ranges, in their given order.
+    ///
+    /// The total length is checked before reserving one native TX slot.
+    /// Each range is copied directly into that slot, without flattening
+    /// into a temporary packet. This is not a batch of separate packets.
+    /// Cancellation while waiting for capacity reserves no native slot;
+    /// after reservation the entire packet is written and committed without
+    /// suspending. Wintun RX and TX are distinct rings.
+    pub async fn send_packet_parts(&self, parts: &[&[u8]]) -> tunnel_lattice_core::Result<usize> {
+        self.shared.send_parts(parts).await
+    }
 }

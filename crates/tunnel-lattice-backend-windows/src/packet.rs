@@ -52,6 +52,25 @@ pub(crate) enum SendError {
     Io(io::Error),
 }
 
+/// Immutable, prevalidated scatter/gather description of one native packet.
+pub(crate) struct SendParts<'a> {
+    parts: &'a [&'a [u8]],
+    len: usize,
+}
+
+impl<'a> SendParts<'a> {
+    pub(crate) fn new(parts: &'a [&'a [u8]]) -> Result<Self, SendError> {
+        let mut len = 0usize;
+        for part in parts {
+            len = len
+                .checked_add(part.len())
+                .filter(|&len| len <= MAX_PACKET)
+                .ok_or(SendError::InvalidPacketLength)?;
+        }
+        Ok(Self { parts, len })
+    }
+}
+
 fn receive_error(error: io::Error) -> ReceiveError {
     match error.raw_os_error() {
         Some(ERROR_NO_MORE_ITEMS) => ReceiveError::NoData,
@@ -160,20 +179,36 @@ impl<A: PacketApi> Session<A> {
 
     /// Copies and commits a packet without exposing a cancellable allocation.
     pub(crate) fn try_send(&self, packet: &[u8]) -> Result<usize, SendError> {
-        if packet.len() > MAX_PACKET {
-            return Err(SendError::InvalidPacketLength);
-        }
-        // SAFETY: length fits u32, self owns a live session and PacketApi
-        // guarantees a writable, non-aliased buffer on success.
-        let ptr = unsafe { self.api().allocate(self.handle(), packet.len() as u32) }
+        self.try_send_parts(&SendParts::new(&[packet])?)
+    }
+
+    /// Writes each range directly into one driver-owned TX slot. No
+    /// user-space packet assembly or fallible callback after reservation.
+    pub(crate) fn try_send_parts(&self, packet: &SendParts<'_>) -> Result<usize, SendError> {
+        // SAFETY: validation bounds the total length, self retains the
+        // session and the native API supplies an exclusive writable slot.
+        let ptr = unsafe { self.api().allocate(self.handle(), packet.len as u32) }
             .map_err(send_error)?;
-        // SAFETY: both buffers are valid for packet.len and do not overlap.
-        // No fallible operation or await occurs between allocation and commit.
-        unsafe {
-            std::ptr::copy_nonoverlapping(packet.as_ptr(), ptr.as_ptr(), packet.len());
-            self.api().commit(self.handle(), ptr);
+        let mut offset = 0;
+        for part in packet.parts {
+            if part.is_empty() {
+                continue;
+            }
+            // SAFETY: prevalidation proves offset + part.len() <= packet.len,
+            // each source is readable and cannot alias the allocated slot.
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    part.as_ptr(),
+                    ptr.as_ptr().add(offset),
+                    part.len(),
+                );
+            }
+            offset += part.len();
         }
-        Ok(packet.len())
+        // SAFETY: every byte of the slot has been initialized, no callback,
+        // failure or suspension occurred, and this is its unique commit.
+        unsafe { self.api().commit(self.handle(), ptr) };
+        Ok(packet.len)
     }
 }
 
@@ -190,8 +225,18 @@ impl<A: PacketApi> Session<A> {
         clock: &impl async_lattice::runtime::timer::Clock,
         deadline: std::time::Instant,
     ) -> Result<usize, SendError> {
+        self.send_parts_until(&[packet], clock, deadline).await
+    }
+
+    pub(crate) async fn send_parts_until(
+        &self,
+        parts: &[&[u8]],
+        clock: &impl async_lattice::runtime::timer::Clock,
+        deadline: std::time::Instant,
+    ) -> Result<usize, SendError> {
         use std::time::Duration;
 
+        let packet = SendParts::new(parts)?;
         const MAX_BACKOFF: Duration = Duration::from_millis(8);
         let mut backoff = Duration::from_millis(1);
         loop {
@@ -199,7 +244,7 @@ impl<A: PacketApi> Session<A> {
             if now >= deadline {
                 return Err(SendError::Io(io::ErrorKind::TimedOut.into()));
             }
-            match self.try_send(packet) {
+            match self.try_send_parts(&packet) {
                 Err(SendError::RingFull) => {
                     let wake = now
                         .checked_add(backoff)
@@ -469,6 +514,24 @@ mod tests {
         assert_eq!(api.0.lock().unwrap().committed, [vec![3, 2, 1]]);
     }
 
+    #[test]
+    fn segmented_send_commits_one_slot_in_order_and_rejects_total_overflow() {
+        let (api, session) = fixture(vec![1]);
+        let parts: [&[u8]; 5] = [b"head", b"", b"body", b"", b"tail"];
+        assert_eq!(
+            session.try_send_parts(&SendParts::new(&parts).unwrap()).unwrap(),
+            12
+        );
+        let oversized = [0; MAX_PACKET];
+        assert!(matches!(
+            SendParts::new(&[&oversized, &[1]]),
+            Err(SendError::InvalidPacketLength)
+        ));
+        let state = api.0.lock().unwrap();
+        assert_eq!(state.committed, [b"headbodytail".to_vec()]);
+        assert_eq!(state.allocation_attempts, 1);
+    }
+
     #[cfg(feature = "async")]
     mod async_send_tests {
         use super::*;
@@ -522,8 +585,12 @@ mod tests {
             api.0.lock().unwrap().allocate_error = Some(ERROR_BUFFER_OVERFLOW);
             let clock = TestClock::new();
             let start = clock.now();
-            let mut send =
-                Box::pin(session.send_until(&[2, 4], &clock, start + Duration::from_secs(1)));
+            let parts: [&[u8]; 3] = [&[2], &[], &[4]];
+            let mut send = Box::pin(session.send_parts_until(
+                &parts,
+                &clock,
+                start + Duration::from_secs(1),
+            ));
             let mut cx = Context::from_waker(Waker::noop());
             assert!(send.as_mut().poll(&mut cx).is_pending());
             assert_eq!(
@@ -567,7 +634,8 @@ mod tests {
             api.0.lock().unwrap().allocate_error = Some(ERROR_BUFFER_OVERFLOW);
             let clock = TestClock::new();
             let deadline = clock.now() + Duration::from_secs(1);
-            let mut send = Box::pin(session.send_until(&[1], &clock, deadline));
+            let parts: [&[u8]; 2] = [&[1], &[2]];
+            let mut send = Box::pin(session.send_parts_until(&parts, &clock, deadline));
             let mut cx = Context::from_waker(Waker::noop());
             assert!(send.as_mut().poll(&mut cx).is_pending());
             drop(send);

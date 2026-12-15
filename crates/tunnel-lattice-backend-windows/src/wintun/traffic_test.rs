@@ -227,19 +227,24 @@ fn real_udp_datagram_round_trips_through_native_wintun() {
     })
     .join()
     .unwrap();
-    // Receive needs no copy. The reply is an independent TX packet, which
-    // Wintun's distinct transmit ring still requires us to construct.
-    let mut frame = packet.as_ref().to_vec();
-    drop(packet);
+    // Generate only the changed header and first application byte. Borrow
+    // the remaining payload from the live RX slot until TX commit.
+    let frame = packet.as_ref();
     let ip_len = usize::from(u16::from_be_bytes([frame[2], frame[3]]));
-    reply_to_probe(&mut frame[..ip_len]);
+    let changed_len = usize::from(frame[0] & 15) * 4 + 8 + 1;
+    let mut header = [0; 60 + 8 + 1];
+    let changed = &mut header[..changed_len];
+    changed.copy_from_slice(&frame[..changed_len]);
+    reply_to_probe(changed);
+    let parts: [&[u8]; 2] = [changed, &frame[changed_len..ip_len]];
     assert_eq!(
         reactor
-            .block_on_until(cutoff, device.shared.send(&frame[..ip_len]))
+            .block_on_until(cutoff, device.send_packet_parts(&parts))
             .unwrap()
             .unwrap(),
         ip_len
     );
+    drop(packet);
     let mut returned = [0; 128];
     let len = socket
         .recv(&mut returned)
