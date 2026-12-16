@@ -22,6 +22,13 @@ pub enum Error {
     /// The operation is not valid given the device's current state (e.g.
     /// writing to a device that has already been closed).
     InvalidState,
+    /// A receive provider reported more bytes than the supplied buffer can hold.
+    InvalidReceiveCount {
+        /// Capacity of the supplied receive buffer in bytes.
+        capacity: usize,
+        /// Byte count reported by the provider.
+        actual: usize,
+    },
     /// A packet sink reported success with a byte count different from the requested packet length.
     /// Delivery is uncertain; callers must not automatically retry.
     InvalidSendCount {
@@ -136,6 +143,11 @@ impl Error {
         matches!(self, Error::InvalidSendCount { .. })
     }
 
+    /// Returns `true` if a receive provider exceeded the supplied buffer capacity.
+    pub const fn is_invalid_receive_count(&self) -> bool {
+        matches!(self, Error::InvalidReceiveCount { .. })
+    }
+
     /// Returns `true` if this is [`Error::Disconnected`].
     pub const fn is_disconnected(&self) -> bool {
         matches!(self, Error::Disconnected)
@@ -170,6 +182,9 @@ impl fmt::Display for Error {
             Error::AlreadyExists => write!(f, "already exists"),
             Error::Unsupported => write!(f, "unsupported operation"),
             Error::InvalidState => write!(f, "invalid state"),
+            Error::InvalidReceiveCount { capacity, actual } => {
+                write!(f, "invalid packet receive count: capacity {capacity}, got {actual}")
+            }
             Error::InvalidSendCount { expected, actual } => {
                 write!(f, "invalid packet send count: expected {expected}, got {actual}")
             }
