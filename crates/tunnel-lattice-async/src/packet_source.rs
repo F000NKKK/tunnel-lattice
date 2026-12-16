@@ -1,5 +1,6 @@
 //! Explicit Materia-backed packet source over borrowed native I/O.
 
+use async_lattice::io::validate_io_count;
 pub use mem_materia::native::SlabPool as MateriaPool;
 use mem_materia::{
     Buffer,
@@ -41,12 +42,10 @@ impl<D: AsyncPacketIo + Sync + ?Sized> AsyncPacketSource for PooledPacketSource<
         let mut lease = self.pool.try_acquire().map_err(map_pool_error)?;
         let capacity = lease.as_mut().len();
         let len = self.device.recv(lease.as_mut()).await?;
-        if len > capacity {
-            return Err(Error::InvalidReceiveCount {
-                capacity,
-                actual: len,
-            });
-        }
+        let len = validate_io_count(capacity, len).map_err(|error| Error::InvalidReceiveCount {
+            capacity: error.limit,
+            actual: error.actual,
+        })?;
         let mut packet = Buffer::new(lease);
         packet.retain(0..len).map_err(|_| Error::BufferTooSmall)?;
         Ok(packet)
