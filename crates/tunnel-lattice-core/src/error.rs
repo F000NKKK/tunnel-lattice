@@ -236,6 +236,22 @@ mod tests {
     }
 
     #[test]
+    fn invalid_receive_count_preserves_diagnostics() {
+        let error = Error::InvalidReceiveCount {
+            capacity: 64,
+            actual: 65,
+        };
+        assert!(error.is_invalid_receive_count());
+        assert!(!error.is_buffer_too_small());
+        assert!(!error.is_invalid_state());
+        assert!(!Error::BufferTooSmall.is_invalid_receive_count());
+        assert_eq!(
+            error.to_string(),
+            "invalid packet receive count: capacity 64, got 65"
+        );
+    }
+
+    #[test]
     fn invalid_send_count_preserves_diagnostics() {
         let error = Error::InvalidSendCount {
             expected: 5,
