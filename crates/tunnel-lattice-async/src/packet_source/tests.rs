@@ -224,3 +224,19 @@ fn cancelling_framed_send_of_received_packet_releases_slot() {
     assert_eq!(packet.as_ref().as_ptr() as usize, sink.address);
     assert_eq!(packet.as_ref(), b"abc");
 }
+
+#[test]
+fn rejects_empty_pool_configuration_with_specific_errors() {
+    let device = Device::new(0);
+    let empty_slot = MateriaPool::new(Layout::from_size_align(0, 64).unwrap(), 1).unwrap();
+    let empty_pool = MateriaPool::new(Layout::from_size_align(64, 64).unwrap(), 0).unwrap();
+    assert!(matches!(
+        PooledPacketSource::new(&device, &empty_slot),
+        Err(Error::EmptyPoolSlot)
+    ));
+    assert!(matches!(
+        PooledPacketSource::new(&device, &empty_pool),
+        Err(Error::EmptyPool)
+    ));
+    assert_eq!(device.calls.load(Ordering::Relaxed), 0);
+}
