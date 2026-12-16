@@ -25,8 +25,11 @@ impl<'a, D: ?Sized> PooledPacketSource<'a, D> {
     /// the device's maximum received frame (including Ethernet for TAP).
     /// Rejects an empty slot or a pool without capacity.
     pub fn new(device: &'a D, pool: &'a MateriaPool) -> Result<Self> {
-        if pool.layout().size() == 0 || pool.capacity() == 0 {
-            return Err(Error::InvalidState);
+        if pool.layout().size() == 0 {
+            return Err(Error::EmptyPoolSlot);
+        }
+        if pool.capacity() == 0 {
+            return Err(Error::EmptyPool);
         }
         Ok(Self { device, pool })
     }
