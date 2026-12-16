@@ -160,11 +160,10 @@ fn pooled_receive_forwards_the_original_payload_as_one_borrowed_packet() {
         payload_address: device.address.load(Ordering::Relaxed),
         writes: AtomicUsize::new(0),
     };
-    let ranges: [&[u8]; 3] = [&header, &[], packet.as_ref()];
-    assert_eq!(
-        ready(sink.send_parts(PacketParts::new(&ranges).unwrap())).unwrap(),
-        7
-    );
+    let (packet, result) = ready(crate::send_framed_packet(&sink, &header, packet, &[]));
+    assert_eq!(result.unwrap(), 7);
+    assert_eq!(packet.as_ref(), b"abc");
+    assert_eq!(packet.as_ref().as_ptr() as usize, sink.payload_address);
     assert_eq!(sink.writes.load(Ordering::Relaxed), 1);
     assert!(pool.try_borrow().is_err());
     drop(packet);
