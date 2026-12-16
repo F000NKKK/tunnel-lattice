@@ -14,7 +14,7 @@ use tunnel_lattice_platform::{AsyncPacketPartsSink, PacketParts};
 /// the sink. On successful send or any error (including invalid input), the
 /// returned owner is the original value and the byte count includes framing.
 /// A provider reporting a successful byte count different from the complete
-/// packet length is rejected with `Error::InvalidState` without retrying.
+/// packet length is rejected with `Error::InvalidSendCount` without retrying.
 /// The caller is responsible for a valid complete device packet; this
 /// function does not calculate protocol headers or checksums.
 ///
@@ -37,7 +37,10 @@ where
     let ranges = [header, packet.as_ref(), trailer];
     let result = match PacketParts::new(&ranges) {
         Ok(parts) => match sink.send_parts(parts).await {
-            Ok(written) if written != parts.byte_len() => Err(Error::InvalidState),
+            Ok(written) if written != parts.byte_len() => Err(Error::InvalidSendCount {
+                expected: parts.byte_len(),
+                actual: written,
+            }),
             result => result,
         },
         Err(error) => Err(error),
