@@ -51,10 +51,10 @@ use std::thread;
 use async_lattice::runtime::waker::WakerSlot;
 use futures::Stream;
 pub use tunnel_lattice_core::{Error, Result};
+use tunnel_lattice_platform::{AsyncPacketIo, PacketIo};
 pub use tunnel_lattice_platform::{
     AsyncPacketPartsSink, AsyncPacketSink, AsyncPacketSource, MAX_PACKET_PARTS, PacketParts,
 };
-use tunnel_lattice_platform::{AsyncPacketIo, PacketIo};
 
 use pool::{Acquirer, SlotGuard, drop_guarded};
 

@@ -63,7 +63,10 @@ impl<'a> PacketParts<'a> {
 
     /// Original nonempty ranges, in their supplied order.
     pub fn iter(&self) -> impl Iterator<Item = &'a [u8]> + '_ {
-        self.slices.iter().copied().filter(|slice| !slice.is_empty())
+        self.slices
+            .iter()
+            .copied()
+            .filter(|slice| !slice.is_empty())
     }
 }
 
@@ -100,7 +103,10 @@ mod tests {
         assert_eq!(packet.part_count(), MAX_PACKET_PARTS);
         assert_eq!(packet.byte_len(), MAX_PACKET_PARTS);
         let excess = [b"x".as_slice(); MAX_PACKET_PARTS + 1];
-        assert!(matches!(PacketParts::new(&excess), Err(Error::InvalidState)));
+        assert!(matches!(
+            PacketParts::new(&excess),
+            Err(Error::InvalidState)
+        ));
     }
 
     #[test]
