@@ -33,7 +33,10 @@ pub use tunnel_lattice_model::{
     MacAddress,
 };
 #[cfg(feature = "async")]
-pub use tunnel_lattice_platform::{AsyncPacketIo, AsyncPacketSink, AsyncPacketSource};
+pub use tunnel_lattice_platform::{
+    AsyncPacketIo, AsyncPacketPartsSink, AsyncPacketSink, AsyncPacketSource, MAX_PACKET_PARTS,
+    PacketParts,
+};
 pub use tunnel_lattice_platform::{
     Capability, CapabilityProvider, DeviceMutator, DeviceObserver, DeviceProvider,
     MultiQueueProvider, PacketIo, PersistentDevice,

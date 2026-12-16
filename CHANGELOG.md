@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Added native `AsyncPacketPartsSink` and validated `PacketParts` for a single
+  packet of borrowed ranges. Linux and Darwin use bounded scatter/gather
+  descriptors; Wintun copies each range directly into its TX reservation.
+  The facade and async adapter crate re-export the contracts. Existing
+  contiguous and owned-packet APIs are unchanged.
+
 - Added explicit `AsyncPacketSink<B>` ownership-preserving transmission on
   native Linux, Darwin and Wintun, forwarded by the facade. Completion
   returns the same owner on success and failure; cancellation retains

@@ -27,3 +27,7 @@ supporting handle. The method moves the concrete owner and returns the
 same `(packet, result)` on success and failure. Native Linux and macOS
 borrow the original range during the write; Wintun copies directly to
 its mandatory TX ring. No hidden staging buffer is introduced.
+
+Use `AsyncPacketPartsSink` with `PacketParts::new(&ranges)?` and
+`handle.send_parts(parts).await` to send one packet made of borrowed ranges.
+The handle forwards the original descriptors to the native provider.

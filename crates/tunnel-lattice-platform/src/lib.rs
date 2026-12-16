@@ -35,6 +35,8 @@ mod device_provider;
 mod multi_queue_provider;
 mod packet_io;
 #[cfg(feature = "async")]
+mod packet_parts;
+#[cfg(feature = "async")]
 mod packet_sink;
 #[cfg(feature = "async")]
 mod packet_source;
@@ -48,6 +50,8 @@ pub use device_observer::DeviceObserver;
 pub use device_provider::DeviceProvider;
 pub use multi_queue_provider::MultiQueueProvider;
 pub use packet_io::PacketIo;
+#[cfg(feature = "async")]
+pub use packet_parts::{AsyncPacketPartsSink, MAX_PACKET_PARTS, PacketParts};
 #[cfg(feature = "async")]
 pub use packet_sink::AsyncPacketSink;
 #[cfg(feature = "async")]

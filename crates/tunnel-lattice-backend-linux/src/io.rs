@@ -79,6 +79,48 @@ pub(crate) fn try_send(fd: BorrowedFd<'_>, buf: &[u8]) -> Attempt {
     }
 }
 
+/// Sends one packet from bounded scatter/gather descriptors without staging.
+#[cfg(feature = "async")]
+pub(crate) fn try_send_parts(
+    fd: BorrowedFd<'_>,
+    packet: tunnel_lattice_platform::PacketParts<'_>,
+) -> Attempt {
+    use std::io::IoSlice;
+    use tunnel_lattice_platform::MAX_PACKET_PARTS;
+
+    let mut iov = [IoSlice::new(&[]); MAX_PACKET_PARTS];
+    for (slot, part) in iov.iter_mut().zip(packet.iter()) {
+        *slot = IoSlice::new(part);
+    }
+    loop {
+        // SAFETY: IoSlice has iovec layout on Unix; the bounded count
+        // covers only initialized descriptors and all ranges remain live.
+        let rc = unsafe {
+            libc::writev(
+                fd.as_raw_fd(),
+                iov.as_ptr().cast(),
+                packet.part_count() as c_int,
+            )
+        };
+        if let Ok(len) = usize::try_from(rc) {
+            return Attempt::Ready(if len == packet.byte_len() {
+                Ok(len)
+            } else {
+                Err(Error::Platform(
+                    tunnel_lattice_core::PlatformErrorCode::Unknown,
+                ))
+            });
+        }
+        let code = last_errno();
+        match errno::classify(code, Op::Send) {
+            Class::Retry => {}
+            Class::WouldBlock => return Attempt::WouldBlock,
+            Class::Fail(error) => return Attempt::Ready(Err(error)),
+            _ => return Attempt::Ready(Err(errno::platform(code))),
+        }
+    }
+}
+
 /// Receives one packet into `buf`; see the module docs.
 pub(crate) fn recv(fd: BorrowedFd<'_>, buf: &mut [u8]) -> Result<usize> {
     loop {

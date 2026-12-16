@@ -1,8 +1,8 @@
 //! Ownership-first packet transfer at the generic device facade.
 
 use crate::{
-    AsyncPacketIo, AsyncPacketSink, AsyncPacketSource, Handle, MateriaPool, PooledPacketSource,
-    Result,
+    AsyncPacketIo, AsyncPacketPartsSink, AsyncPacketSink, AsyncPacketSource, Handle, MateriaPool,
+    PacketParts, PooledPacketSource, Result,
 };
 
 impl<D: AsyncPacketSource + Send> AsyncPacketSource for Handle<D> {
@@ -20,6 +20,12 @@ where
 {
     async fn send_packet(&self, packet: B) -> (B, Result<usize>) {
         self.device.send_packet(packet).await
+    }
+}
+
+impl<D: AsyncPacketPartsSink + Send> AsyncPacketPartsSink for Handle<D> {
+    async fn send_parts(&self, packet: PacketParts<'_>) -> Result<usize> {
+        self.device.send_parts(packet).await
     }
 }
 
@@ -175,6 +181,40 @@ mod tests {
             };
             (packet, result)
         }
+    }
+
+    impl AsyncPacketPartsSink for Sink {
+        async fn send_parts(&self, packet: PacketParts<'_>) -> Result<usize> {
+            self.address.store(
+                packet.iter().next().unwrap().as_ptr().addr(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            Ok(packet.byte_len())
+        }
+    }
+
+    #[test]
+    fn facade_forwards_original_packet_ranges() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let header = [1, 2];
+        let payload = [3, 4, 5];
+        let slices: [&[u8]; 2] = [&header, &payload];
+        let handle = Handle {
+            device: Arc::new(Sink {
+                outcome: SendOutcome::Ready,
+                address: AtomicUsize::new(0),
+            }),
+            kind: DeviceKind::Tun,
+        };
+        assert_eq!(
+            ready(handle.send_parts(PacketParts::new(&slices).unwrap())).unwrap(),
+            5
+        );
+        assert_eq!(
+            handle.device.address.load(Ordering::Relaxed),
+            header.as_ptr().addr()
+        );
     }
 
     #[test]

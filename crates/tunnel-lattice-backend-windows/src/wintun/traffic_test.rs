@@ -237,9 +237,13 @@ fn real_udp_datagram_round_trips_through_native_wintun() {
     changed.copy_from_slice(&frame[..changed_len]);
     reply_to_probe(changed);
     let parts: [&[u8]; 2] = [changed, &frame[changed_len..ip_len]];
+    let parts = tunnel_lattice_platform::PacketParts::new(&parts).unwrap();
     assert_eq!(
         reactor
-            .block_on_until(cutoff, device.send_packet_parts(&parts))
+            .block_on_until(
+                cutoff,
+                tunnel_lattice_platform::AsyncPacketPartsSink::send_parts(&device, parts),
+            )
             .unwrap()
             .unwrap(),
         ip_len

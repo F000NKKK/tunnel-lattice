@@ -42,6 +42,13 @@ Providers explicitly select supported owner types and retain storage until
 native access ends on cancellation. It does not imply removal of mandatory
 kernel or driver-ring copies; borrowed I/O alone does not establish support.
 
+The separate `AsyncPacketPartsSink` accepts a validated `PacketParts`
+view: one packet of up to `MAX_PACKET_PARTS` (64) nonempty ranges.
+It requires explicit native support, with no staging concatenation or
+worker fallback. Empty ranges are skipped; the all-empty packet, excessive
+range count, or unrepresentable total length are rejected before I/O.
+Provider size limits still apply.
+
 > Application code does not use this crate directly; see the
 > [`tunnel-lattice`](https://crates.io/crates/tunnel-lattice) facade.
 > Implement these traits when writing a new backend.

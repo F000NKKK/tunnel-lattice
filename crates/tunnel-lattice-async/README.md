@@ -33,6 +33,22 @@ no worker or fallback allocation occurs, and dropping an in-flight receive
 returns its lease. It is not a replacement for the existing back-pressure
 stream; provider-internal framing/offload copies may remain.
 
+For ownership-preserving transmit paths, this crate also re-exports
+`AsyncPacketSource`, `AsyncPacketSink`, `AsyncPacketPartsSink`,
+`PacketParts` and `MAX_PACKET_PARTS` from the platform boundary.
+A native sink can send a split header and pooled payload as one packet
+without a staging allocation:
+
+```rust,ignore
+use tunnel_lattice_async::{AsyncPacketPartsSink, PacketParts};
+
+let ranges: [&[u8]; 2] = [&header, packet.as_ref()];
+device.send_parts(PacketParts::new(&ranges)?).await?;
+```
+
+This does not add a blanket sending adapter for blocking providers or
+remove device-required kernel/ring copies.
+
 > Most applications get this stream through the
 > [`tunnel-lattice`](https://crates.io/crates/tunnel-lattice) facade's
 > `Handle::packet_stream` (with its `tokio` or `async-io` feature). Depend on

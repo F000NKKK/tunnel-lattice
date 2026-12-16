@@ -43,6 +43,11 @@ header and the splitting and coalescing of super-packets (safe Rust in
 read, or a segment built from bytes outside the received frame there is a
 reportable bug.
 
+Native scatter/gather transmission is also in scope: the validated range
+count and lengths must bound native descriptor access, and no borrowed
+range may remain accessible to native I/O after cancellation. Invalid
+input must not cause an out-of-bounds read or an extra packet transmission.
+
 Changing a device's offload mask is device-wide and affects every queue
 and process using that device (see the backend README), but it needs the
 same privilege as attaching to the device in the first place, so it is not

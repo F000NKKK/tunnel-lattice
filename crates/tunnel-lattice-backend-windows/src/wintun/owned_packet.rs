@@ -62,3 +62,13 @@ impl<B: AsRef<[u8]> + Send> tunnel_lattice_platform::AsyncPacketSink<B> for Wind
         (packet, result)
     }
 }
+
+impl tunnel_lattice_platform::AsyncPacketPartsSink for WindowsDevice {
+    async fn send_parts(
+        &self,
+        packet: tunnel_lattice_platform::PacketParts<'_>,
+    ) -> tunnel_lattice_core::Result<usize> {
+        // The ring still enforces its own packet-size limit before reservation.
+        self.shared.send_parts(packet.as_slices()).await
+    }
+}

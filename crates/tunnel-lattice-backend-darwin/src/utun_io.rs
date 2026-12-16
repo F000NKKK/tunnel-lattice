@@ -93,6 +93,43 @@ pub(crate) fn write(fd: BorrowedFd<'_>, packet: &[u8], nowait: bool) -> io::Resu
 }
 
 #[cfg(feature = "async")]
+fn write_parts(
+    fd: BorrowedFd<'_>,
+    packet: tunnel_lattice_platform::PacketParts<'_>,
+) -> io::Result<usize> {
+    use tunnel_lattice_platform::MAX_PACKET_PARTS;
+
+    let first = packet.iter().next().expect("validated nonempty packet");
+    let family = address_family(first)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid IP packet"))?
+        .to_be_bytes();
+    let framed_len = packet
+        .byte_len()
+        .checked_add(family.len())
+        .filter(|&len| len <= isize::MAX as usize)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let mut slices = [IoSlice::new(&[]); MAX_PACKET_PARTS + 1];
+    slices[0] = IoSlice::new(&family);
+    for (slot, part) in slices[1..].iter_mut().zip(packet.iter()) {
+        *slot = IoSlice::new(part);
+    }
+    let n = retry_interrupted(|| {
+        // SAFETY: IoSlices have iovec layout, all initialized ranges
+        // remain readable until the synchronous sendmsg returns.
+        unsafe {
+            let mut msg: libc::msghdr = std::mem::zeroed();
+            msg.msg_iov = slices.as_mut_ptr().cast();
+            msg.msg_iovlen = (packet.part_count() + 1) as _;
+            libc::sendmsg(fd.as_raw_fd(), &msg, libc::MSG_DONTWAIT)
+        }
+    })?;
+    if n != framed_len {
+        return Err(io::ErrorKind::WriteZero.into());
+    }
+    Ok(packet.byte_len())
+}
+
+#[cfg(feature = "async")]
 use async_lattice::{
     native::Reactor,
     readiness::{Interest, ReadySource},
@@ -138,6 +175,15 @@ impl AsyncQueue {
         self.attempt(fd, Interest::Write, || write(fd, packet, true))
             .await
     }
+
+    pub(crate) async fn send_parts(
+        &self,
+        fd: BorrowedFd<'_>,
+        packet: tunnel_lattice_platform::PacketParts<'_>,
+    ) -> io::Result<usize> {
+        self.attempt(fd, Interest::Write, || write_parts(fd, packet))
+            .await
+    }
 }
 
 #[cfg(all(test, feature = "async"))]
@@ -170,6 +216,37 @@ mod tests {
         let flags = unsafe { libc::fcntl(sock.as_raw_fd(), libc::F_GETFL) };
         assert!(flags >= 0);
         assert_eq!(flags & libc::O_NONBLOCK, 0);
+    }
+
+    #[test]
+    fn scatter_send_prepends_one_family_and_preserves_packet_boundaries() {
+        use tunnel_lattice_platform::PacketParts;
+
+        let (local, peer) = UnixDatagram::pair().unwrap();
+        peer.set_nonblocking(true).unwrap();
+        let queue = AsyncQueue::new(Reactor::new().unwrap());
+        for packet in [V4.as_slice(), V6.as_slice()] {
+            let ranges = [&[][..], &packet[..1], &packet[1..7], &packet[7..]];
+            let parts = PacketParts::new(&ranges).unwrap();
+            assert_eq!(
+                drive(&queue, queue.send_parts(local.as_fd(), parts)).unwrap(),
+                packet.len()
+            );
+            let mut out = [0; 64];
+            let n = peer.recv(&mut out).unwrap();
+            assert_eq!(n, packet.len() + 4);
+            assert_eq!(&out[..4], &address_family(packet).unwrap().to_be_bytes());
+            assert_eq!(&out[4..n], packet);
+            assert!(matches!(peer.recv(&mut out), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
+        }
+        let invalid: [&[u8]; 1] = [&[0x10]];
+        let error = drive(
+            &queue,
+            queue.send_parts(local.as_fd(), PacketParts::new(&invalid).unwrap()),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert_blocking(&local);
     }
 
     #[test]

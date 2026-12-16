@@ -10,6 +10,7 @@ use async_lattice::{
     readiness::{Interest, ReadySource},
 };
 use tunnel_lattice_core::{Error, PlatformErrorCode, Result};
+use tunnel_lattice_platform::{AsyncPacketPartsSink, PacketParts};
 
 use crate::io::{self as packet_io, Attempt};
 
@@ -77,6 +78,13 @@ impl Queue {
             .await
     }
 
+    async fn send_parts(&self, fd: BorrowedFd<'_>, packet: PacketParts<'_>) -> Result<usize> {
+        self.attempt(fd, Interest::Write, |fd| {
+            packet_io::try_send_parts(fd, packet)
+        })
+        .await
+    }
+
     async fn send_owned<B: AsRef<[u8]> + Send>(
         &self,
         fd: BorrowedFd<'_>,
@@ -90,6 +98,12 @@ impl Queue {
 impl<B: AsRef<[u8]> + Send> tunnel_lattice_platform::AsyncPacketSink<B> for crate::LinuxDevice {
     async fn send_packet(&self, packet: B) -> (B, Result<usize>) {
         self.reactor.send_owned(self.queue.as_fd(), packet).await
+    }
+}
+
+impl AsyncPacketPartsSink for crate::LinuxDevice {
+    async fn send_parts(&self, packet: PacketParts<'_>) -> Result<usize> {
+        self.reactor.send_parts(self.queue.as_fd(), packet).await
     }
 }
 
@@ -219,6 +233,27 @@ mod tests {
     }
 
     #[test]
+    fn scatter_send_is_one_datagram_and_preserves_every_range() {
+        let (device, peer) = pair();
+        let queue = Queue::new(Reactor::new().unwrap());
+        let parts: [&[u8]; 4] = [b"head", b"", b"body", b"tail"];
+        let packet = PacketParts::new(&parts).unwrap();
+        let len = queue
+            .driver()
+            .block_on_until(
+                Instant::now() + Duration::from_secs(2),
+                queue.send_parts(device.as_fd(), packet),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(len, 12);
+        let mut out = [0; 32];
+        assert_eq!(peer.recv(&mut out).unwrap(), len);
+        assert_eq!(&out[..len], b"headbodytail");
+        assert!(matches!(peer.recv(&mut out), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
+    }
+
+    #[test]
     fn owned_send_returns_original_allocation_on_success_and_native_error() {
         let (device, peer) = pair();
         let queue = Queue::new(Reactor::new().unwrap());
@@ -296,6 +331,18 @@ mod tests {
         drop(pending);
         assert_eq!(drops.load(Ordering::SeqCst), 1);
 
+        let parts: [&[u8]; 2] = [b"n", b"ew"];
+        let packet = PacketParts::new(&parts).unwrap();
+        {
+            let mut pending = std::pin::pin!(queue.send_parts(device.as_fd(), packet));
+            assert!(
+                pending
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop()))
+                    .is_pending()
+            );
+        }
+
         let mut buf = [0; 3];
         for _ in 0..count {
             assert_eq!(peer.recv(&mut buf).unwrap(), 3);
@@ -307,7 +354,7 @@ mod tests {
                 .driver()
                 .block_on_until(
                     Instant::now() + Duration::from_secs(2),
-                    queue.send(device.as_fd(), b"new"),
+                    queue.send_parts(device.as_fd(), packet),
                 )
                 .unwrap()
                 .unwrap(),

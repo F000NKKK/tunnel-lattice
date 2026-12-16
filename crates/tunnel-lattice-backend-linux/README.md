@@ -18,3 +18,5 @@ With `async`, import `tunnel_lattice_platform::AsyncPacketSink` to send an
 original storage owner and recover it on completion, even after an error.
 The readiness loop reads its bytes only during the nonblocking write;
 cancellation while waiting releases the owner and registration.
+`AsyncPacketPartsSink::send_parts` uses a bounded stack iovec and writev
+for one packet from multiple ranges; it does not concatenate them.

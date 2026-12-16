@@ -21,5 +21,7 @@ combined length is checked before allocation; successful reservation is
 followed by synchronous writes and one commit with no fallible callback or
 await. Waiting for capacity is cancellable before reservation. Import `tunnel_lattice_platform::AsyncPacketSink` to move an original packet
 owner into transmission and recover it on completion (including errors).
-The required TX-ring copy remains. No end-to-end zero-copy or performance
+The portable `AsyncPacketPartsSink::send_parts` uses this same native
+path from validated `PacketParts`; the inherent `send_packet_parts` API
+remains unchanged. The required TX-ring copy remains. No end-to-end zero-copy or performance
 guarantee is implied; privileged Windows tests remain required.

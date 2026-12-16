@@ -43,6 +43,19 @@ releases it only after native access ends. Native Linux/macOS sends borrow
 the packet directly; Wintun still requires the separate TX ring copy.
 No implicit payload assembly is introduced.
 
+For one packet assembled from independently borrowed ranges, native providers
+also implement `AsyncPacketPartsSink` (re-exported by `tunnel-lattice-async`):
+
+```rust,ignore
+use tunnel_lattice::{AsyncPacketPartsSink, PacketParts};
+
+let ranges: [&[u8]; 2] = [&header, payload];
+device.send_parts(PacketParts::new(&ranges)?).await?;
+```
+
+Up to 64 nonempty ranges are sent in one operation without user-space
+concatenation. Wintun still copies directly into its mandatory TX ring.
+
 There is no default backend. Enable the feature for the target OS, or
 construct `Tunnel::new` with your own implementation of the platform
 traits. `tun-rs`, Tokio and async-io are not library dependencies; the

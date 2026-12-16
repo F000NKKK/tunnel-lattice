@@ -192,6 +192,45 @@ impl Bpf {
         Ok(frame.len())
     }
 
+    #[cfg(feature = "async")]
+    fn try_send_parts(
+        &self,
+        packet: tunnel_lattice_platform::PacketParts<'_>,
+    ) -> io::Result<usize> {
+        use std::io::IoSlice;
+        use tunnel_lattice_platform::MAX_PACKET_PARTS;
+
+        if !(14..=65535).contains(&packet.byte_len()) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut iov = [IoSlice::new(&[]); MAX_PACKET_PARTS];
+        for (slot, part) in iov.iter_mut().zip(packet.iter()) {
+            *slot = IoSlice::new(part);
+        }
+        loop {
+            // SAFETY: the initialized iovec descriptors and all borrowed
+            // ranges remain live throughout this synchronous native write.
+            let n = unsafe {
+                libc::writev(
+                    self.fd.as_raw_fd(),
+                    iov.as_ptr().cast(),
+                    packet.part_count() as libc::c_int,
+                )
+            };
+            if n >= 0 {
+                return if n as usize == packet.byte_len() {
+                    Ok(packet.byte_len())
+                } else {
+                    Err(io::ErrorKind::WriteZero.into())
+                };
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+    }
+
     /// Blocking packet API over the same nonblocking descriptor. No fd
     /// mode changes and no recursive driving of an application's reactor.
     fn blocking(
@@ -302,6 +341,18 @@ impl Bpf {
         })
         .await
     }
+
+    #[cfg(feature = "async")]
+    pub(crate) async fn send_parts(
+        &self,
+        reactor: &async_lattice::native::Reactor,
+        packet: tunnel_lattice_platform::PacketParts<'_>,
+    ) -> io::Result<usize> {
+        self.attempt(reactor, async_lattice::readiness::Interest::Write, || {
+            self.try_send_parts(packet)
+        })
+        .await
+    }
 }
 
 #[cfg(all(test, feature = "async"))]
@@ -327,7 +378,12 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(3);
         reactor
             .block_on_until(deadline, async {
-                left.send(&reactor, &frame).await.unwrap();
+                let parts: [&[u8]; 4] = [&frame[..3], &[], &frame[3..14], &frame[14..]];
+                let packet = tunnel_lattice_platform::PacketParts::new(&parts).unwrap();
+                assert_eq!(
+                    left.send_parts(&reactor, packet).await.unwrap(),
+                    frame.len()
+                );
                 let mut out = [0; 2048];
                 loop {
                     let n = right.recv(&reactor, &mut out).await.unwrap();

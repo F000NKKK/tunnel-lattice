@@ -83,6 +83,19 @@ a completion-based implementation must retain its owner until native access
 ends and may restrict the supported owner types. The facade forwards
 ownership unchanged. No new runtime or memory dependency is required.
 
+The explicit `AsyncPacketPartsSink` contract sends a single logical packet
+from a validated `PacketParts` view of borrowed ranges. Construction rejects
+an empty packet, more than 64 nonempty ranges and a total length exceeding
+the signed native count. Device-specific limits still apply. The limit
+bounds stack iovec storage; Linux uses writev, Darwin utun adds one
+address-family iovec to sendmsg and BPF uses writev. Wintun writes the ranges
+directly into its mandatory contiguous TX reservation. No provider flattens
+the payload in user space or retries a partially accepted packet. The
+readiness operation cannot access borrowed ranges after cancellation.
+The platform crate owns these low-level contracts; the async adapter crate
+re-exports them for packet-pool and stream users, and the facade forwards
+them without imposing a dependency from providers to adapters.
+
 Native async paths should be preferred. The separate blocking adapter for a
 caller-supplied synchronous provider uses a bounded worker and cannot
 interrupt a provider blocked in a native receive by itself. That limitation
