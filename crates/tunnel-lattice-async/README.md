@@ -51,7 +51,8 @@ remove device-required kernel/ring copies.
 
 > Most applications get this stream through the
 > [`tunnel-lattice`](https://crates.io/crates/tunnel-lattice) facade's
-> `Handle::packet_stream` (with its `tokio` or `async-io` feature). Depend on
+> `Handle::packet_stream` (enabled by the facade’s `async` feature or its
+> native `linux`, `macos`, or `windows` feature). Depend on
 > this crate directly when writing a backend or driving a
 > `tunnel-lattice-platform` device without the facade.
 
@@ -60,8 +61,7 @@ Main surface, all producing the same `PacketStream`:
 - `from_async_device(Arc<D>, buf_len)` — wraps a backend's native
   `AsyncPacketIo`: no worker thread; dropping the stream cancels the pending
   `recv`. **Prefer it whenever the backend reports
-  `Capability::NATIVE_ASYNC`** (the tun-rs backend does with either async
-  feature).
+  `Capability::NATIVE_ASYNC`**.
 - `from_device(Arc<D>, buf_len)` — bridges a blocking `PacketIo::recv` on
   one dedicated worker thread; the fallback for a backend with no async
   path.
@@ -73,7 +73,8 @@ The `buf_len` constructors return `Err(Error::InvalidState)` only for a
 rejected `buf_len` (zero, or too large for a slot), before touching the
 device. `from_device*` panic if the OS cannot spawn the worker thread.
 
-No Cargo features and no OS-specific code.
+The `linux`, `macos`, and `windows` features forward to Async Lattice.
+This crate itself has no OS-specific packet I/O.
 
 ## 📦 Installation
 
@@ -127,8 +128,7 @@ one Ethernet frame for TAP), never fragmented or coalesced. Pass
   cancelled, so a worker blocked in `recv` exits only once the device
   unblocks it. `from_async_device` has no such limitation.
 - `from_device`'s worker enters no async runtime. Do not bridge a device
-  whose blocking `recv` needs one (the tun-rs backend built with `tokio`
-  panics there); use `from_async_device` for it.
+  whose blocking `recv` needs one; use `from_async_device` instead.
 
 ## 🧱 Packet Buffer Pool
 
@@ -143,8 +143,8 @@ view of one packet; it derefs to `[u8]`, supports `advance`, `truncate`, and
 - Slots are `buf_len + 1` bytes rounded up to 64 (no shared cache lines).
 - **Safety note**: slots are reused without re-zeroing, so this relies on
   backends writing every byte `recv` reports. A non-conforming backend
-  could expose an earlier packet's bytes (not undefined behaviour); the
-  tun-rs backend conforms. The pool's `unsafe` code is confined to one
+  could expose an earlier packet's bytes (not undefined behaviour). The
+  pool's `unsafe` code is confined to one
   module, tested in CI under Miri.
 - Claiming and releasing a slot is lock-free; the lock is taken only when
   a stream must wait for a slot.

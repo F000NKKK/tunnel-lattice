@@ -117,3 +117,57 @@ fn device_errors_and_invalid_lengths_release_slot() {
         assert!(pool.try_borrow().is_ok());
     }
 }
+
+#[test]
+fn pooled_receive_forwards_the_original_payload_as_one_borrowed_packet() {
+    use crate::{AsyncPacketPartsSink, PacketParts};
+
+    struct Sink<'a> {
+        pool: &'a MateriaPool,
+        header: &'a [u8],
+        payload_address: usize,
+        writes: AtomicUsize,
+    }
+
+    impl AsyncPacketPartsSink for Sink<'_> {
+        async fn send_parts(&self, packet: PacketParts<'_>) -> Result<usize> {
+            assert!(
+                self.pool.try_borrow().is_err(),
+                "packet still owns the slot"
+            );
+            assert_eq!(packet.part_count(), 2);
+            let mut ranges = packet.iter();
+            let header = ranges.next().unwrap();
+            let payload = ranges.next().unwrap();
+            assert!(ranges.next().is_none());
+            assert_eq!(header, b"head");
+            assert_eq!(header.as_ptr(), self.header.as_ptr());
+            assert_eq!(payload, b"abc");
+            assert_eq!(payload.as_ptr() as usize, self.payload_address);
+            self.writes.fetch_add(1, Ordering::Relaxed);
+            Ok(packet.byte_len())
+        }
+    }
+
+    let pool = pool();
+    let device = Device::new(0);
+    let source = PooledPacketSource::new(&device, &pool).unwrap();
+    let packet = ready(source.recv_packet()).unwrap();
+    let header = *b"head";
+    let sink = Sink {
+        pool: &pool,
+        header: &header,
+        payload_address: device.address.load(Ordering::Relaxed),
+        writes: AtomicUsize::new(0),
+    };
+    let ranges: [&[u8]; 3] = [&header, &[], packet.as_ref()];
+    assert_eq!(
+        ready(sink.send_parts(PacketParts::new(&ranges).unwrap())).unwrap(),
+        7
+    );
+    assert_eq!(sink.writes.load(Ordering::Relaxed), 1);
+    assert!(pool.try_borrow().is_err());
+    drop(packet);
+    let slot = pool.try_borrow().unwrap();
+    assert_eq!(slot.as_ref().as_ptr() as usize, sink.payload_address);
+}
