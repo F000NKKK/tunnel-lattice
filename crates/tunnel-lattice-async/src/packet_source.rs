@@ -44,7 +44,14 @@ impl<D: AsyncPacketIo + Sync + ?Sized> AsyncPacketSource for PooledPacketSource<
             PoolError::Exhausted => Error::PoolExhausted,
             _ => Error::InvalidState,
         })?;
+        let capacity = lease.as_mut().len();
         let len = self.device.recv(lease.as_mut()).await?;
+        if len > capacity {
+            return Err(Error::InvalidReceiveCount {
+                capacity,
+                actual: len,
+            });
+        }
         let mut packet = Buffer::new(lease);
         packet.retain(0..len).map_err(|_| Error::BufferTooSmall)?;
         Ok(packet)
