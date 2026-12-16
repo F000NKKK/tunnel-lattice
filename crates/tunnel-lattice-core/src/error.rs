@@ -22,6 +22,10 @@ pub enum Error {
     /// The operation is not valid given the device's current state (e.g.
     /// writing to a device that has already been closed).
     InvalidState,
+    /// A packet pool has zero-sized slots.
+    EmptyPoolSlot,
+    /// A packet pool has no configured slots.
+    EmptyPool,
     /// A packet contains no nonempty payload ranges.
     EmptyPacket,
     /// A packet exceeds the portable scatter/gather descriptor limit.
@@ -191,6 +195,8 @@ impl fmt::Display for Error {
             Error::AlreadyExists => write!(f, "already exists"),
             Error::Unsupported => write!(f, "unsupported operation"),
             Error::InvalidState => write!(f, "invalid state"),
+            Error::EmptyPoolSlot => write!(f, "packet pool slot size is zero"),
+            Error::EmptyPool => write!(f, "packet pool capacity is zero"),
             Error::EmptyPacket => write!(f, "empty packet"),
             Error::TooManyPacketParts { limit } => write!(f, "packet exceeds {limit} nonempty ranges"),
             Error::PacketLengthOverflow => write!(f, "packet length exceeds native byte count"),
