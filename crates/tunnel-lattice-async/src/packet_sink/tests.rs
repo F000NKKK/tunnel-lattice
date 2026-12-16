@@ -187,7 +187,10 @@ fn rejects_inconsistent_native_counts_without_retrying_or_losing_owner() {
             calls: AtomicUsize::new(0),
         };
         let (returned, result) = ready(send_framed_packet(&sink, b"H", packet, b"T"));
-        assert!(matches!(result, Err(Error::InvalidState)));
+        assert!(matches!(
+            result,
+            Err(Error::InvalidSendCount { expected: 5, actual }) if actual == count
+        ));
         assert_eq!(sink.calls.load(Ordering::Relaxed), 1);
         assert_eq!(returned.as_ptr().addr(), address);
         assert_eq!(returned.as_ref(), b"abc");
