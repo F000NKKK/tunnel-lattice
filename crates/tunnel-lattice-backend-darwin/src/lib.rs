@@ -37,6 +37,9 @@ mod utun;
 #[cfg(any(target_os = "macos", all(test, target_os = "linux", feature = "async")))]
 mod utun_io;
 
+#[cfg(all(target_os = "macos", feature = "async"))]
+mod packet_sink;
+
 #[cfg(target_os = "macos")]
 pub use provider::{DarwinBackend, DarwinDevice};
 

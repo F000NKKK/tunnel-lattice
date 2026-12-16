@@ -21,3 +21,9 @@ returns `WindowsPacket`. For an explicit Materia-backed source, construct
 `MateriaPacket` owns the received range in the original slot. Exhaustion
 is reported before I/O, not hidden by a heap allocation. Existing
 `PacketStream` remains available with its original back-pressure behavior.
+
+Import `AsyncPacketSink` to use `handle.send_packet(packet).await` on a
+supporting handle. The method moves the concrete owner and returns the
+same `(packet, result)` on success and failure. Native Linux and macOS
+borrow the original range during the write; Wintun copies directly to
+its mandatory TX ring. No hidden staging buffer is introduced.

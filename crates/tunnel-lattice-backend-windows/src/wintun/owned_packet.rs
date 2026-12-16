@@ -55,3 +55,10 @@ impl tunnel_lattice_platform::AsyncPacketSource for WindowsDevice {
         WindowsDevice::recv_packet(self).await
     }
 }
+
+impl<B: AsRef<[u8]> + Send> tunnel_lattice_platform::AsyncPacketSink<B> for WindowsDevice {
+    async fn send_packet(&self, packet: B) -> (B, tunnel_lattice_core::Result<usize>) {
+        let result = self.shared.send(packet.as_ref()).await;
+        (packet, result)
+    }
+}

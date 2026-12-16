@@ -36,6 +36,11 @@ The unreleased `AsyncPacketSource` trait (feature `async`) returns a
 concrete move-only packet owner via its associated type. It supports both
 native ring owners and caller-provided pool adapters without adding a
 memory or runtime dependency to this platform crate.
+The unreleased `AsyncPacketSink<B>` moves an original packet owner into
+transmission and returns `(owner, result)` on completion, including failure.
+Providers explicitly select supported owner types and retain storage until
+native access ends on cancellation. It does not imply removal of mandatory
+kernel or driver-ring copies; borrowed I/O alone does not establish support.
 
 > Application code does not use this crate directly; see the
 > [`tunnel-lattice`](https://crates.io/crates/tunnel-lattice) facade.

@@ -1,15 +1,19 @@
 # Native Darwin backend
 
-This unpublished crate is under development and has no public API. An
-internal, TUN-only provider can open an automatically named macOS `utun`
-socket, but its native path has not yet been validated on macOS. Requested
-names and MTU at open are unsupported. Snapshot and post-open MTU/admin
-mutation are implemented but unverified on a real device; TAP, async I/O,
-facade integration and real-device validation remain future work. Use the
-existing `tun-rs` backend for functioning macOS support.
+The macOS provider opens automatically named `utun` TUN interfaces and
+`feth`/BPF TAP interfaces. Requested interface names, Linux persistence and
+multi-queue are not supported. Opening devices and changing their state can
+require privileges. Enable the `macos` feature of the Tunnel Lattice facade,
+or construct `DarwinBackend` directly.
 
-The TAP groundwork includes an internal, automatically named `feth` pair
-and a bounds-checked Darwin BPF record parser. These pieces are not yet
-connected to packet I/O or the provider. Pair creation and cleanup have an
-ignored privileged macOS test and remain unverified until that test runs on
-a real host. The crate adds no async runtime dependency.
+With the `async` feature, provide the application's Async Lattice reactor
+through `DarwinBackend::with_reactor`. Native readiness does not spawn a
+worker. Import `tunnel_lattice_platform::AsyncPacketSink` to move an original
+packet owner into transmission and receive that owner on completion, even
+on failure. The utun address-family header is sent with the original packet
+using scatter/gather; BPF writes the original frame. No intermediate packet
+copy is required for these sends.
+
+Check capability flags for the selected device. Native CI and privileged
+macOS tests verify the supported paths independently; no end-to-end
+zero-copy or throughput guarantee is implied.

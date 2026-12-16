@@ -19,6 +19,7 @@ requires a separate send allocation and copy. Use
 from borrowed ranges, without flattening into a temporary buffer. The
 combined length is checked before allocation; successful reservation is
 followed by synchronous writes and one commit with no fallible callback or
-await. Waiting for capacity is cancellable before reservation. No end-to-end
-zero-copy or performance guarantee is implied. See TL-A-14, TL-A-15 and
-TL-128 for scope and verification; privileged Windows tests remain required.
+await. Waiting for capacity is cancellable before reservation. Import `tunnel_lattice_platform::AsyncPacketSink` to move an original packet
+owner into transmission and recover it on completion (including errors).
+The required TX-ring copy remains. No end-to-end zero-copy or performance
+guarantee is implied; privileged Windows tests remain required.

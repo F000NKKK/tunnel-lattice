@@ -13,3 +13,8 @@ Creating or configuring a device generally needs `CAP_NET_ADMIN`.
 
 The `tunnel-lattice` facade exposes this provider through its `linux`
 feature. Real-device tests are separate from the portable/mock tests.
+
+With `async`, import `tunnel_lattice_platform::AsyncPacketSink` to send an
+original storage owner and recover it on completion, even after an error.
+The readiness loop reads its bytes only during the nonblocking write;
+cancellation while waiting releases the owner and registration.

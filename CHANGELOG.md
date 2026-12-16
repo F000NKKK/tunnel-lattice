@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Added explicit `AsyncPacketSink<B>` ownership-preserving transmission on
+  native Linux, Darwin and Wintun, forwarded by the facade. Completion
+  returns the same owner on success and failure; cancellation retains
+  storage until native access ends. Mandatory Wintun TX-ring copying remains.
+
 - Removed the tun-rs provider, implicit `Tunnel::connect` and the Tokio and
   async-io library features. Select the native `linux`, `macos` or `windows`
   provider and pass the reactor from Async Lattice. Windows TAP is not

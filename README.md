@@ -26,6 +26,23 @@ may occur inside a provider.
 
 The optional `ethernet` feature adds `Handle::recv_pooled_ethernet` for TAP. Tunnel reads into the caller’s Materia slot and hands that owner to Link Lattice’s `EthernetFrame`; MAC and payload views borrow the original bytes. TUN is rejected before reading. This does not bypass the OS-to-buffer copy.
 
+Use the unreleased `AsyncPacketSink` contract to transfer the same owner to
+a native asynchronous sender:
+
+```rust,ignore
+use tunnel_lattice::{AsyncPacketSink, AsyncPacketSource};
+
+let packet = device.pooled_packet_source(&pool)?.recv_packet().await?;
+let (packet, result) = device.send_packet(packet).await;
+result?;
+drop(packet); // return the original slot
+```
+
+The original owner is returned on success or error; a dropped future
+releases it only after native access ends. Native Linux/macOS sends borrow
+the packet directly; Wintun still requires the separate TX ring copy.
+No implicit payload assembly is introduced.
+
 There is no default backend. Enable the feature for the target OS, or
 construct `Tunnel::new` with your own implementation of the platform
 traits. `tun-rs`, Tokio and async-io are not library dependencies; the

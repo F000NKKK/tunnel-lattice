@@ -72,6 +72,17 @@ returned owner retains its storage independently of the source. Provider
 framing and offload copies remain separate concerns; the legacy stream
 retains its existing pool and back-pressure policy.
 
+The separate `AsyncPacketSink<B>` contract moves a concrete packet owner
+into native asynchronous transmission and returns that same owner and the
+result, including failure. It is implemented explicitly, not blanket
+adapted from borrowed send. Readiness-based Linux and Darwin operations
+access the bytes only during the syscall. Wintun waits before allocating a
+native TX slot and copies the original range directly into that ring.
+On cancellation, a readiness-only operation releases the owner immediately;
+a completion-based implementation must retain its owner until native access
+ends and may restrict the supported owner types. The facade forwards
+ownership unchanged. No new runtime or memory dependency is required.
+
 Native async paths should be preferred. The separate blocking adapter for a
 caller-supplied synchronous provider uses a bounded worker and cannot
 interrupt a provider blocked in a native receive by itself. That limitation

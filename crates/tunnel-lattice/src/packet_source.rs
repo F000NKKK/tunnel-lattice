@@ -1,12 +1,25 @@
-//! Ownership-first packet sources at the generic device facade.
+//! Ownership-first packet transfer at the generic device facade.
 
-use crate::{AsyncPacketIo, AsyncPacketSource, Handle, MateriaPool, PooledPacketSource, Result};
+use crate::{
+    AsyncPacketIo, AsyncPacketSink, AsyncPacketSource, Handle, MateriaPool, PooledPacketSource,
+    Result,
+};
 
 impl<D: AsyncPacketSource + Send> AsyncPacketSource for Handle<D> {
     type Packet = D::Packet;
 
     async fn recv_packet(&self) -> Result<Self::Packet> {
         self.device.recv_packet().await
+    }
+}
+
+impl<D, B> AsyncPacketSink<B> for Handle<D>
+where
+    D: AsyncPacketSink<B> + Send,
+    B: AsRef<[u8]> + Send,
+{
+    async fn send_packet(&self, packet: B) -> (B, Result<usize>) {
+        self.device.send_packet(packet).await
     }
 }
 
@@ -135,6 +148,96 @@ mod tests {
         ));
         drop(packet);
         assert!(ready(source.recv_packet()).is_ok());
+    }
+
+    #[derive(Clone, Copy)]
+    enum SendOutcome {
+        Ready,
+        Failure,
+        Pending,
+    }
+
+    struct Sink {
+        outcome: SendOutcome,
+        address: std::sync::atomic::AtomicUsize,
+    }
+
+    impl<B: AsRef<[u8]> + Send> AsyncPacketSink<B> for Sink {
+        async fn send_packet(&self, packet: B) -> (B, Result<usize>) {
+            self.address.store(
+                packet.as_ref().as_ptr().addr(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            let result = match self.outcome {
+                SendOutcome::Ready => Ok(packet.as_ref().len()),
+                SendOutcome::Failure => Err(Error::Disconnected),
+                SendOutcome::Pending => std::future::pending().await,
+            };
+            (packet, result)
+        }
+    }
+
+    #[test]
+    fn owned_send_recovers_same_visible_slot_on_success_and_failure() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let pool = MateriaPool::new(Layout::from_size_align(64, 64).unwrap(), 1).unwrap();
+        let mut lease = pool.try_acquire().unwrap();
+        lease.as_mut()[4..7].copy_from_slice(b"raw");
+        let mut packet = crate::MateriaPacket::new(lease);
+        packet.retain(4..7).unwrap();
+        let address = packet.as_ref().as_ptr().addr();
+
+        for outcome in [SendOutcome::Ready, SendOutcome::Failure] {
+            let handle = Handle {
+                device: Arc::new(Sink {
+                    outcome,
+                    address: AtomicUsize::new(0),
+                }),
+                kind: DeviceKind::Tun,
+            };
+            let (returned, result) = ready(handle.send_packet(packet));
+            match outcome {
+                SendOutcome::Ready => assert_eq!(result.unwrap(), 3),
+                SendOutcome::Failure => assert!(matches!(result, Err(Error::Disconnected))),
+                SendOutcome::Pending => unreachable!(),
+            }
+            assert_eq!(handle.device.address.load(Ordering::Relaxed), address);
+            assert_eq!(returned.as_ref().as_ptr().addr(), address);
+            assert_eq!(returned.as_ref(), b"raw");
+            assert_eq!(returned.range(), 4..7);
+            assert!(pool.try_acquire().is_err());
+            packet = returned;
+        }
+        drop(packet);
+        assert!(pool.try_acquire().is_ok());
+    }
+
+    #[test]
+    fn dropping_pending_owned_send_reclaims_the_original_slot() {
+        use std::sync::atomic::AtomicUsize;
+
+        let pool = MateriaPool::new(Layout::from_size_align(64, 64).unwrap(), 1).unwrap();
+        let lease = pool.try_acquire().unwrap();
+        let address = lease.as_ref().as_ptr();
+        let handle = Handle {
+            device: Arc::new(Sink {
+                outcome: SendOutcome::Pending,
+                address: AtomicUsize::new(0),
+            }),
+            kind: DeviceKind::Tun,
+        };
+        let mut pending = Box::pin(handle.send_packet(crate::MateriaPacket::new(lease)));
+        assert!(
+            pending
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        assert!(pool.try_acquire().is_err());
+        drop(pending);
+        let returned = pool.try_acquire().unwrap();
+        assert_eq!(returned.as_ref().as_ptr(), address);
     }
 
     #[cfg(feature = "ethernet")]

@@ -76,6 +76,21 @@ impl Queue {
         self.attempt(fd, Interest::Write, |fd| packet_io::try_send(fd, buf))
             .await
     }
+
+    async fn send_owned<B: AsRef<[u8]> + Send>(
+        &self,
+        fd: BorrowedFd<'_>,
+        packet: B,
+    ) -> (B, Result<usize>) {
+        let result = self.send(fd, packet.as_ref()).await;
+        (packet, result)
+    }
+}
+
+impl<B: AsRef<[u8]> + Send> tunnel_lattice_platform::AsyncPacketSink<B> for crate::LinuxDevice {
+    async fn send_packet(&self, packet: B) -> (B, Result<usize>) {
+        self.reactor.send_owned(self.queue.as_fd(), packet).await
+    }
 }
 
 #[cfg(test)]
@@ -204,6 +219,38 @@ mod tests {
     }
 
     #[test]
+    fn owned_send_returns_original_allocation_on_success_and_native_error() {
+        let (device, peer) = pair();
+        let queue = Queue::new(Reactor::new().unwrap());
+        let packet = Box::<[u8]>::from(b"packet".as_slice());
+        let address = packet.as_ptr();
+        let (packet, result) = queue
+            .driver()
+            .block_on_until(
+                Instant::now() + Duration::from_secs(2),
+                queue.send_owned(device.as_fd(), packet),
+            )
+            .unwrap();
+        assert_eq!(result.unwrap(), 6);
+        assert_eq!(packet.as_ptr(), address);
+        let mut buf = [0; 6];
+        assert_eq!(peer.recv(&mut buf).unwrap(), 6);
+        assert_eq!(&buf, b"packet");
+
+        drop(peer);
+        let (packet, result) = queue
+            .driver()
+            .block_on_until(
+                Instant::now() + Duration::from_secs(2),
+                queue.send_owned(device.as_fd(), packet),
+            )
+            .unwrap();
+        assert!(result.is_err());
+        assert_eq!(packet.as_ptr(), address);
+        assert_eq!(packet.as_ref(), b"packet");
+    }
+
+    #[test]
     fn cancelled_full_queue_send_does_not_enqueue_packet() {
         let (device, peer) = pair();
         let queue = Queue::new(Reactor::new().unwrap());
@@ -221,6 +268,34 @@ mod tests {
             queue.send(device.as_fd(), b"new"),
         );
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        // A pending owner must stay live and be reclaimed on cancellation.
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        struct Tracked(Arc<AtomicUsize>);
+        impl AsRef<[u8]> for Tracked {
+            fn as_ref(&self) -> &[u8] {
+                b"new"
+            }
+        }
+        impl Drop for Tracked {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let drops = Arc::new(AtomicUsize::new(0));
+        let mut pending = Box::pin(queue.send_owned(device.as_fd(), Tracked(Arc::clone(&drops))));
+        assert!(
+            pending
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        drop(pending);
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+
         let mut buf = [0; 3];
         for _ in 0..count {
             assert_eq!(peer.recv(&mut buf).unwrap(), 3);
