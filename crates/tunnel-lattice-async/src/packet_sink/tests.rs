@@ -51,8 +51,8 @@ impl AsyncPacketPartsSink for InspectSink {
 
 #[test]
 fn original_owner_and_ranges_survive_success_and_failure() {
-    let header = [b'H'];
-    let trailer = [b'T'];
+    let header = *b"H";
+    let trailer = *b"T";
     let mut packet = Box::<[u8]>::from(b"abc".as_slice());
     let address = packet.as_ptr().addr();
     for fail in [false, true] {
@@ -95,9 +95,9 @@ fn empty_packet_is_rejected_before_io_and_empty_framing_is_allowed() {
     assert_eq!(owner, empty);
     assert!(matches!(result, Err(Error::InvalidState)));
     assert_eq!(sink.0.load(Ordering::Relaxed), 0);
-    let (owner, result) = ready(send_framed_packet(&sink, &[], [b'x'], &[]));
+    let (owner, result) = ready(send_framed_packet(&sink, &[], *b"x", &[]));
     assert_eq!(result.unwrap(), 1);
-    assert_eq!(owner, [b'x']);
+    assert_eq!(owner, *b"x");
     assert_eq!(sink.0.load(Ordering::Relaxed), 1);
 }
 
