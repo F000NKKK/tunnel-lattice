@@ -163,3 +163,34 @@ fn cancelling_native_borrow_reclaims_the_original_materia_slot() {
     let lease = pool.try_acquire().unwrap();
     assert_eq!(lease.as_ref()[4..7].as_ptr().addr(), address);
 }
+
+#[test]
+fn rejects_inconsistent_native_counts_without_retrying_or_losing_owner() {
+    struct IncorrectCount {
+        count: usize,
+        calls: AtomicUsize,
+    }
+
+    impl AsyncPacketPartsSink for IncorrectCount {
+        async fn send_parts(&self, parts: PacketParts<'_>) -> Result<usize> {
+            assert_eq!(parts.byte_len(), 5);
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            Ok(self.count)
+        }
+    }
+
+    let mut packet = Box::<[u8]>::from(b"abc".as_slice());
+    let address = packet.as_ptr().addr();
+    for count in [0, 4, 6, usize::MAX] {
+        let sink = IncorrectCount {
+            count,
+            calls: AtomicUsize::new(0),
+        };
+        let (returned, result) = ready(send_framed_packet(&sink, b"H", packet, b"T"));
+        assert!(matches!(result, Err(Error::InvalidState)));
+        assert_eq!(sink.calls.load(Ordering::Relaxed), 1);
+        assert_eq!(returned.as_ptr().addr(), address);
+        assert_eq!(returned.as_ref(), b"abc");
+        packet = returned;
+    }
+}
