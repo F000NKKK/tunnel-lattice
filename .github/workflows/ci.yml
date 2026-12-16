@@ -63,6 +63,49 @@ jobs:
       - name: cargo doc --no-deps --workspace
         run: cargo doc --no-deps --workspace
 
+      # Check the package file lists without publishing or claiming a
+      # successful registry build. Every library crate has its own README.
+      - name: Verify crate package file lists
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for required_package in tunnel-lattice-async tunnel-lattice-platform; do
+            if [[ ! -f "crates/$required_package/Cargo.toml" ]]; then
+              echo "Missing required package $required_package" >&2
+              exit 1
+            fi
+          done
+          for manifest in crates/*/Cargo.toml; do
+            package=${manifest%/Cargo.toml}
+            package=${package##*/}
+            echo "Package file list: $package"
+            contents=$(cargo package --list --manifest-path "$manifest")
+            printf '%s\n' "$contents"
+            for required in Cargo.toml README.md src/lib.rs; do
+              if ! grep -Fxq "$required" <<< "$contents"; then
+                echo "Missing $required from $package" >&2
+                exit 1
+              fi
+            done
+            case "$package" in
+              tunnel-lattice-async)
+                for required in src/packet_sink.rs src/packet_sink/tests.rs tests/alloc_count.rs; do
+                  if ! grep -Fxq "$required" <<< "$contents"; then
+                    echo "Missing $required from $package" >&2
+                    exit 1
+                  fi
+                done
+                ;;
+              tunnel-lattice-platform)
+                if ! grep -Fxq src/packet_parts.rs <<< "$contents"; then
+                  echo "Missing src/packet_parts.rs from $package" >&2
+                  exit 1
+                fi
+                ;;
+            esac
+          done
+
       # The one place `--all-features` is valid: these two crates have no
       # mutually exclusive features (`backend`, and the platform crate's
       # `offload` and `async`, are additive), and every per-OS rule in their
