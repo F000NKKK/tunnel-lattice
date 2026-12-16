@@ -26,9 +26,9 @@ link-lattice-backend-linux = { git = "https://github.com/F000NKKK/link-lattice",
 link-lattice-model = { git = "https://github.com/F000NKKK/link-lattice", rev = "4bfa7e7a240cfe6671835eb9159e8822683972b8", version = "0.1.0" }
 link-lattice-ethernet = { git = "https://github.com/F000NKKK/link-lattice", rev = "4bfa7e7a240cfe6671835eb9159e8822683972b8", version = "0.1.0" }
 link-lattice-backend-darwin = { git = "https://github.com/F000NKKK/link-lattice", rev = "4bfa7e7a240cfe6671835eb9159e8822683972b8", version = "0.1.0" }
-# Temporary exact revision until the shared waker API is published.
-async-lattice = { version = "=0.2.0" }
-mem-materia = { version = "=0.2.0", default-features = false }
+# Temporary exact revisions until shared typed error APIs are published.
+async-lattice = { git = "https://github.com/F000NKKK/async-lattice", rev = "abcea5909e3e4d2d956a2e0540db863a4df7595e", version = "=0.2.0" }
+mem-materia = { git = "https://github.com/F000NKKK/mem-materia", rev = "fa69da0d5e63c93b4d7bfd4a1bcfb615194217f6", version = "=0.2.0", default-features = false }
 tunnel-lattice-core = { path = "crates/tunnel-lattice-core", version = "0.7.0" }
 tunnel-lattice-model = { path = "crates/tunnel-lattice-model", version = "0.7.0" }
 tunnel-lattice-platform = { path = "crates/tunnel-lattice-platform", version = "0.7.0" }
