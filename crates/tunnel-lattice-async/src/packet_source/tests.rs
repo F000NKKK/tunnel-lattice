@@ -182,3 +182,42 @@ fn pooled_receive_forwards_the_original_payload_as_one_borrowed_packet() {
     let slot = pool.try_borrow().unwrap();
     assert_eq!(slot.as_ref().as_ptr() as usize, sink.payload_address);
 }
+
+#[test]
+fn cancelling_framed_send_of_received_packet_releases_slot() {
+    use crate::{AsyncPacketPartsSink, PacketParts};
+
+    struct PendingSink {
+        address: usize,
+        calls: AtomicUsize,
+    }
+
+    impl AsyncPacketPartsSink for PendingSink {
+        async fn send_parts(&self, parts: PacketParts<'_>) -> Result<usize> {
+            assert_eq!(parts.part_count(), 2);
+            let payload = parts.iter().nth(1).unwrap();
+            assert_eq!(payload, b"abc");
+            assert_eq!(payload.as_ptr() as usize, self.address);
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            pending().await
+        }
+    }
+
+    let pool = pool();
+    let device = Device::new(0);
+    let source = PooledPacketSource::new(&device, &pool).unwrap();
+    let packet = ready(source.recv_packet()).unwrap();
+    let sink = PendingSink {
+        address: device.address.load(Ordering::Relaxed),
+        calls: AtomicUsize::new(0),
+    };
+    let mut future = Box::pin(crate::send_framed_packet(&sink, b"head", packet, &[]));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(future.as_mut().poll(&mut cx).is_pending());
+    assert_eq!(sink.calls.load(Ordering::Relaxed), 1);
+    assert!(pool.try_borrow().is_err());
+    drop(future);
+    let packet = ready(source.recv_packet()).unwrap();
+    assert_eq!(packet.as_ref().as_ptr() as usize, sink.address);
+    assert_eq!(packet.as_ref(), b"abc");
+}
