@@ -221,6 +221,21 @@ mod tests {
     }
 
     #[test]
+    fn invalid_send_count_preserves_diagnostics() {
+        let error = Error::InvalidSendCount {
+            expected: 5,
+            actual: 4,
+        };
+        assert!(error.is_invalid_send_count());
+        assert!(!error.is_invalid_state());
+        assert!(!Error::InvalidState.is_invalid_send_count());
+        assert_eq!(
+            error.to_string(),
+            "invalid packet send count: expected 5, got 4"
+        );
+    }
+
+    #[test]
     fn platform_error_codes_preserve_their_platform_and_value() {
         assert_eq!(PlatformErrorCode::Linux(-1), PlatformErrorCode::Linux(-1));
         assert_ne!(PlatformErrorCode::Windows(1), PlatformErrorCode::Darwin(1));
