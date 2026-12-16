@@ -1,6 +1,6 @@
 //! Ownership-preserving framing over a native scatter/gather sink.
 
-use tunnel_lattice_core::Result;
+use tunnel_lattice_core::{Error, Result};
 use tunnel_lattice_platform::{AsyncPacketPartsSink, PacketParts};
 
 /// Sends a header, an owned packet's visible bytes and a trailer as one packet.
@@ -13,6 +13,8 @@ use tunnel_lattice_platform::{AsyncPacketPartsSink, PacketParts};
 /// Empty ranges are skipped; an all-empty packet is rejected before touching
 /// the sink. On successful send or any error (including invalid input), the
 /// returned owner is the original value and the byte count includes framing.
+/// A provider reporting a successful byte count different from the complete
+/// packet length is rejected with `Error::InvalidState` without retrying.
 /// The caller is responsible for a valid complete device packet; this
 /// function does not calculate protocol headers or checksums.
 ///
@@ -34,7 +36,10 @@ where
 {
     let ranges = [header, packet.as_ref(), trailer];
     let result = match PacketParts::new(&ranges) {
-        Ok(parts) => sink.send_parts(parts).await,
+        Ok(parts) => match sink.send_parts(parts).await {
+            Ok(written) if written != parts.byte_len() => Err(Error::InvalidState),
+            result => result,
+        },
         Err(error) => Err(error),
     };
     (packet, result)
