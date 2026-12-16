@@ -30,14 +30,19 @@ impl<'a> PacketParts<'a> {
         for slice in slices.iter().filter(|slice| !slice.is_empty()) {
             part_count += 1;
             if part_count > MAX_PACKET_PARTS {
-                return Err(Error::InvalidState);
+                return Err(Error::TooManyPacketParts {
+                    limit: MAX_PACKET_PARTS,
+                });
             }
             byte_len = byte_len
                 .checked_add(slice.len())
-                .ok_or(Error::InvalidState)?;
+                .ok_or(Error::PacketLengthOverflow)?;
         }
-        if byte_len == 0 || byte_len > isize::MAX as usize {
-            return Err(Error::InvalidState);
+        if byte_len == 0 {
+            return Err(Error::EmptyPacket);
+        }
+        if byte_len > isize::MAX as usize {
+            return Err(Error::PacketLengthOverflow);
         }
         Ok(Self {
             slices,
@@ -93,10 +98,10 @@ mod tests {
 
     #[test]
     fn validates_count_and_nonempty_total() {
-        assert!(matches!(PacketParts::new(&[]), Err(Error::InvalidState)));
+        assert!(matches!(PacketParts::new(&[]), Err(Error::EmptyPacket)));
         assert!(matches!(
             PacketParts::new(&[b"", b""]),
-            Err(Error::InvalidState)
+            Err(Error::EmptyPacket)
         ));
         let maximum = [b"x".as_slice(); MAX_PACKET_PARTS];
         let packet = PacketParts::new(&maximum).unwrap();
@@ -105,7 +110,7 @@ mod tests {
         let excess = [b"x".as_slice(); MAX_PACKET_PARTS + 1];
         assert!(matches!(
             PacketParts::new(&excess),
-            Err(Error::InvalidState)
+            Err(Error::TooManyPacketParts { limit: MAX_PACKET_PARTS })
         ));
     }
 
