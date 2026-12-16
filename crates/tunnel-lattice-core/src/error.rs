@@ -22,6 +22,14 @@ pub enum Error {
     /// The operation is not valid given the device's current state (e.g.
     /// writing to a device that has already been closed).
     InvalidState,
+    /// A packet sink reported success with a byte count different from the requested packet length.
+    /// Delivery is uncertain; callers must not automatically retry.
+    InvalidSendCount {
+        /// Complete packet length requested by the caller.
+        expected: usize,
+        /// Byte count reported by the provider.
+        actual: usize,
+    },
     /// The device's read/write channel has shut down — no further packets
     /// will ever arrive or be delivered. Distinct from a timeout: this means
     /// the device is gone for good, typically because the kernel torn it
@@ -123,6 +131,11 @@ impl Error {
         matches!(self, Error::InvalidState)
     }
 
+    /// Returns `true` if the provider reported an inconsistent packet send count.
+    pub const fn is_invalid_send_count(&self) -> bool {
+        matches!(self, Error::InvalidSendCount { .. })
+    }
+
     /// Returns `true` if this is [`Error::Disconnected`].
     pub const fn is_disconnected(&self) -> bool {
         matches!(self, Error::Disconnected)
@@ -157,6 +170,9 @@ impl fmt::Display for Error {
             Error::AlreadyExists => write!(f, "already exists"),
             Error::Unsupported => write!(f, "unsupported operation"),
             Error::InvalidState => write!(f, "invalid state"),
+            Error::InvalidSendCount { expected, actual } => {
+                write!(f, "invalid packet send count: expected {expected}, got {actual}")
+            }
             Error::Disconnected => write!(f, "device channel disconnected"),
             Error::DriverUnavailable => write!(f, "required driver or runtime is unavailable"),
             Error::BufferTooSmall => write!(f, "receive buffer too small for the packet"),
