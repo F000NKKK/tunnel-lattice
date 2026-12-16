@@ -1,5 +1,6 @@
 //! Ownership-preserving framing over a native scatter/gather sink.
 
+use async_lattice::io::validate_message_count;
 use tunnel_lattice_core::{Error, Result};
 use tunnel_lattice_platform::{AsyncPacketPartsSink, PacketParts};
 
@@ -37,11 +38,13 @@ where
     let ranges = [header, packet.as_ref(), trailer];
     let result = match PacketParts::new(&ranges) {
         Ok(parts) => match sink.send_parts(parts).await {
-            Ok(written) if written != parts.byte_len() => Err(Error::InvalidSendCount {
-                expected: parts.byte_len(),
-                actual: written,
+            Ok(written) => validate_message_count(parts.byte_len(), written).map_err(|error| {
+                Error::InvalidSendCount {
+                    expected: error.expected,
+                    actual: error.actual,
+                }
             }),
-            result => result,
+            Err(error) => Err(error),
         },
         Err(error) => Err(error),
     };
