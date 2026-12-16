@@ -93,7 +93,7 @@ fn empty_packet_is_rejected_before_io_and_empty_framing_is_allowed() {
     let empty: [u8; 0] = [];
     let (owner, result) = ready(send_framed_packet(&sink, &[], empty, &[]));
     assert_eq!(owner, empty);
-    assert!(matches!(result, Err(Error::InvalidState)));
+    assert!(matches!(result, Err(Error::EmptyPacket)));
     assert_eq!(sink.0.load(Ordering::Relaxed), 0);
     let (owner, result) = ready(send_framed_packet(&sink, &[], *b"x", &[]));
     assert_eq!(result.unwrap(), 1);
