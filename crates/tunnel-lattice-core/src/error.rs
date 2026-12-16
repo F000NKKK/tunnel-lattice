@@ -22,6 +22,15 @@ pub enum Error {
     /// The operation is not valid given the device's current state (e.g.
     /// writing to a device that has already been closed).
     InvalidState,
+    /// A packet contains no nonempty payload ranges.
+    EmptyPacket,
+    /// A packet exceeds the portable scatter/gather descriptor limit.
+    TooManyPacketParts {
+        /// Maximum supported number of nonempty ranges.
+        limit: usize,
+    },
+    /// The total packet length cannot be represented by a native signed byte count.
+    PacketLengthOverflow,
     /// A receive provider reported more bytes than the supplied buffer can hold.
     InvalidReceiveCount {
         /// Capacity of the supplied receive buffer in bytes.
@@ -182,6 +191,9 @@ impl fmt::Display for Error {
             Error::AlreadyExists => write!(f, "already exists"),
             Error::Unsupported => write!(f, "unsupported operation"),
             Error::InvalidState => write!(f, "invalid state"),
+            Error::EmptyPacket => write!(f, "empty packet"),
+            Error::TooManyPacketParts { limit } => write!(f, "packet exceeds {limit} nonempty ranges"),
+            Error::PacketLengthOverflow => write!(f, "packet length exceeds native byte count"),
             Error::InvalidReceiveCount { capacity, actual } => {
                 write!(f, "invalid packet receive count: capacity {capacity}, got {actual}")
             }
