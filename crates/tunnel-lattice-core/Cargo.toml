@@ -14,4 +14,4 @@ readme = "README.md"
 
 [dependencies]
 mem-materia.workspace = true
-async-lattice-core = { git = "https://github.com/F000NKKK/async-lattice", rev = "18b30798229188ff63cfe23154823ab45b36b459", version = "=0.2.0" }
+async-lattice-core.workspace = true
