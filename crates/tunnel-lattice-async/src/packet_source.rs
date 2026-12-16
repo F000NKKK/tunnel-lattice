@@ -25,12 +25,7 @@ impl<'a, D: ?Sized> PooledPacketSource<'a, D> {
     /// the device's maximum received frame (including Ethernet for TAP).
     /// Rejects an empty slot or a pool without capacity.
     pub fn new(device: &'a D, pool: &'a MateriaPool) -> Result<Self> {
-        if pool.layout().size() == 0 {
-            return Err(Error::EmptyPoolSlot);
-        }
-        if pool.capacity() == 0 {
-            return Err(Error::EmptyPool);
-        }
+        pool.validate_nonempty().map_err(map_pool_error)?;
         Ok(Self { device, pool })
     }
 }
@@ -43,10 +38,7 @@ impl<D: AsyncPacketIo + Sync + ?Sized> AsyncPacketSource for PooledPacketSource<
     /// The backend receives into the original lease. Cancellation and I/O
     /// errors release it; a nonconforming length is rejected.
     async fn recv_packet(&self) -> Result<Self::Packet> {
-        let mut lease = self.pool.try_acquire().map_err(|error| match error {
-            PoolError::Exhausted => Error::PoolExhausted,
-            _ => Error::InvalidState,
-        })?;
+        let mut lease = self.pool.try_acquire().map_err(map_pool_error)?;
         let capacity = lease.as_mut().len();
         let len = self.device.recv(lease.as_mut()).await?;
         if len > capacity {
@@ -58,6 +50,17 @@ impl<D: AsyncPacketIo + Sync + ?Sized> AsyncPacketSource for PooledPacketSource<
         let mut packet = Buffer::new(lease);
         packet.retain(0..len).map_err(|_| Error::BufferTooSmall)?;
         Ok(packet)
+    }
+}
+
+fn map_pool_error(error: PoolError) -> Error {
+    match error {
+        PoolError::EmptySlot => Error::EmptyPoolSlot,
+        PoolError::EmptyPool => Error::EmptyPool,
+        PoolError::Exhausted => Error::PoolExhausted,
+        PoolError::InvalidLayout | PoolError::Allocation | PoolError::LayoutMismatch => {
+            Error::InvalidState
+        }
     }
 }
 
