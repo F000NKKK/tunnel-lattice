@@ -112,7 +112,10 @@ fn device_errors_and_invalid_lengths_release_slot() {
         if mode == 2 {
             assert!(matches!(result, Err(Error::Disconnected)));
         } else {
-            assert!(matches!(result, Err(Error::BufferTooSmall)));
+            assert!(matches!(
+                result,
+                Err(Error::InvalidReceiveCount { capacity: 64, actual: 65 })
+            ));
         }
         assert!(pool.try_borrow().is_ok());
     }
