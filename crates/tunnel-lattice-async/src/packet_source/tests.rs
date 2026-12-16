@@ -127,6 +127,7 @@ fn pooled_receive_forwards_the_original_payload_as_one_borrowed_packet() {
         header: &'a [u8],
         payload_address: usize,
         writes: AtomicUsize,
+        fail: AtomicUsize,
     }
 
     impl AsyncPacketPartsSink for Sink<'_> {
@@ -145,7 +146,11 @@ fn pooled_receive_forwards_the_original_payload_as_one_borrowed_packet() {
             assert_eq!(payload, b"abc");
             assert_eq!(payload.as_ptr() as usize, self.payload_address);
             self.writes.fetch_add(1, Ordering::Relaxed);
-            Ok(packet.byte_len())
+            if self.fail.load(Ordering::Relaxed) != 0 {
+                Err(Error::Disconnected)
+            } else {
+                Ok(packet.byte_len())
+            }
         }
     }
 
@@ -159,12 +164,19 @@ fn pooled_receive_forwards_the_original_payload_as_one_borrowed_packet() {
         header: &header,
         payload_address: device.address.load(Ordering::Relaxed),
         writes: AtomicUsize::new(0),
+        fail: AtomicUsize::new(1),
     };
+    let (packet, result) = ready(crate::send_framed_packet(&sink, &header, packet, &[]));
+    assert!(matches!(result, Err(Error::Disconnected)));
+    assert_eq!(packet.as_ref(), b"abc");
+    assert_eq!(packet.as_ref().as_ptr() as usize, sink.payload_address);
+    assert!(pool.try_borrow().is_err());
+    sink.fail.store(0, Ordering::Relaxed);
     let (packet, result) = ready(crate::send_framed_packet(&sink, &header, packet, &[]));
     assert_eq!(result.unwrap(), 7);
     assert_eq!(packet.as_ref(), b"abc");
     assert_eq!(packet.as_ref().as_ptr() as usize, sink.payload_address);
-    assert_eq!(sink.writes.load(Ordering::Relaxed), 1);
+    assert_eq!(sink.writes.load(Ordering::Relaxed), 2);
     assert!(pool.try_borrow().is_err());
     drop(packet);
     let slot = pool.try_borrow().unwrap();
