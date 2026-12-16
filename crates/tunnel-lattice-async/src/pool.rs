@@ -1280,7 +1280,7 @@ impl Drop for PacketBuf {
 const _: () = {
     assert!(size_of::<PacketBuf>() == 16);
     assert!(size_of::<Option<PacketBuf>>() == 16);
-    assert!(size_of::<Result<PacketBuf>>() == 16);
+    assert!(size_of::<crate::BridgeItem>() == 16);
 };
 
 #[cfg(target_pointer_width = "32")]
@@ -2276,7 +2276,7 @@ mod tests {
         fn clone_send_sync<T: Clone + Send + Sync + 'static>() {}
         clone_send_sync::<PacketPool>();
         #[cfg(target_pointer_width = "64")]
-        assert_eq!(size_of::<Result<PacketBuf>>(), 16);
+        assert_eq!(size_of::<crate::BridgeItem>(), 16);
     }
 
     // Test 18: waiter bound.

@@ -516,7 +516,9 @@ fn expected_bytes(path: Path, slots: usize) -> i64 {
     let pool = slots * STRIDE + 63 + slots;
     let channel = match path {
         Path::Native => 0,
-        Path::Bridge => slots * (size_of::<usize>() + size_of::<Result<PacketBuf>>()),
+        Path::Bridge => {
+            slots * (size_of::<usize>() + size_of::<std::result::Result<PacketBuf, Box<Error>>>())
+        }
     };
     (pool + channel) as i64
 }

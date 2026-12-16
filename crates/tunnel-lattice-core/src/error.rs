@@ -1,5 +1,8 @@
 use std::fmt;
 
+use async_lattice_core::io::{InvalidIoCount, InvalidMessageCount};
+use mem_materia_core::PoolError;
+
 /// The single error type surfaced across the Tunnel Lattice workspace.
 ///
 /// Provider trait methods return `Result<T, Error>` — never a raw OS error
@@ -77,6 +80,8 @@ pub enum Error {
     /// A caller-selected packet pool has no available slot. No packet was
     /// read from the device. Release an owner before retrying.
     PoolExhausted,
+    /// Allocation, layout validation or another underlying storage failure.
+    PoolStorage(PoolError),
     /// Escape hatch preserving the raw backend-specific error for
     /// diagnostics. Not the primary way consumers are expected to match on
     /// failures.
@@ -198,28 +203,104 @@ impl fmt::Display for Error {
             Error::EmptyPoolSlot => write!(f, "packet pool slot size is zero"),
             Error::EmptyPool => write!(f, "packet pool capacity is zero"),
             Error::EmptyPacket => write!(f, "empty packet"),
-            Error::TooManyPacketParts { limit } => write!(f, "packet exceeds {limit} nonempty ranges"),
+            Error::TooManyPacketParts { limit } => {
+                write!(f, "packet exceeds {limit} nonempty ranges")
+            }
             Error::PacketLengthOverflow => write!(f, "packet length exceeds native byte count"),
             Error::InvalidReceiveCount { capacity, actual } => {
-                write!(f, "invalid packet receive count: capacity {capacity}, got {actual}")
+                write!(
+                    f,
+                    "invalid packet receive count: capacity {capacity}, got {actual}"
+                )
             }
             Error::InvalidSendCount { expected, actual } => {
-                write!(f, "invalid packet send count: expected {expected}, got {actual}")
+                write!(
+                    f,
+                    "invalid packet send count: expected {expected}, got {actual}"
+                )
             }
             Error::Disconnected => write!(f, "device channel disconnected"),
             Error::DriverUnavailable => write!(f, "required driver or runtime is unavailable"),
             Error::BufferTooSmall => write!(f, "receive buffer too small for the packet"),
             Error::PoolExhausted => write!(f, "packet pool exhausted"),
+            Error::PoolStorage(error) => write!(f, "packet storage: {error}"),
             Error::Platform(code) => write!(f, "platform error: {code:?}"),
         }
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::PoolStorage(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<PoolError> for Error {
+    fn from(error: PoolError) -> Self {
+        match error {
+            PoolError::EmptySlot => Self::EmptyPoolSlot,
+            PoolError::EmptyPool => Self::EmptyPool,
+            PoolError::Exhausted => Self::PoolExhausted,
+            remaining => Self::PoolStorage(remaining),
+        }
+    }
+}
+
+impl From<InvalidIoCount> for Error {
+    fn from(error: InvalidIoCount) -> Self {
+        Self::InvalidReceiveCount {
+            capacity: error.limit,
+            actual: error.actual,
+        }
+    }
+}
+
+impl From<InvalidMessageCount> for Error {
+    fn from(error: InvalidMessageCount) -> Self {
+        Self::InvalidSendCount {
+            expected: error.expected,
+            actual: error.actual,
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_storage_errors_keep_their_recovery_reason() {
+        use std::error::Error as _;
+        assert!(matches!(
+            Error::from(PoolError::EmptySlot),
+            Error::EmptyPoolSlot
+        ));
+        assert!(matches!(
+            Error::from(PoolError::EmptyPool),
+            Error::EmptyPool
+        ));
+        assert!(matches!(
+            Error::from(PoolError::Exhausted),
+            Error::PoolExhausted
+        ));
+        for cause in [
+            PoolError::InvalidLayout,
+            PoolError::Allocation,
+            PoolError::LayoutMismatch,
+        ] {
+            let error = Error::from(cause);
+            assert_eq!(
+                error
+                    .source()
+                    .and_then(|source| source.downcast_ref::<PoolError>()),
+                Some(&cause)
+            );
+            assert!(!error.is_invalid_state());
+        }
+    }
 
     #[test]
     fn every_public_error_has_a_stable_display_message() {

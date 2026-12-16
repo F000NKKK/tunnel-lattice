@@ -114,7 +114,10 @@ fn device_errors_and_invalid_lengths_release_slot() {
         } else {
             assert!(matches!(
                 result,
-                Err(Error::InvalidReceiveCount { capacity: 64, actual: 65 })
+                Err(Error::InvalidReceiveCount {
+                    capacity: 64,
+                    actual: 65
+                })
             ));
         }
         assert!(pool.try_borrow().is_ok());

@@ -152,6 +152,9 @@ one Ethernet frame for TAP), never fragmented or coalesced. Pass
 allocated once. `PacketBuf` (16 bytes on 64-bit targets) is an exclusive
 view of one packet; it derefs to `[u8]`, supports `advance`, `truncate`, and
 `to_vec`, and returns its slot when dropped.
+The blocking bridge keeps each channel item packet-sized on 64-bit targets
+by boxing only errors. Successful receives still transfer the original slot
+without allocating or copying payload bytes.
 
 - `PacketPool::new(slots, buf_len)` accepts non-zero sizes whose slab fits
   in `u32::MAX` bytes; `with_buf_len` picks up to `DEFAULT_SLOTS` (128)

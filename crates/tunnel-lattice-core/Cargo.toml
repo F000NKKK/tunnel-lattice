@@ -13,5 +13,5 @@ description = "Foundational error and ID types shared across the Tunnel Lattice 
 readme = "README.md"
 
 [dependencies]
-mem-materia.workspace = true
+mem-materia-core.workspace = true
 async-lattice-core.workspace = true

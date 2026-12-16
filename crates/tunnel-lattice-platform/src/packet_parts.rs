@@ -110,7 +110,9 @@ mod tests {
         let excess = [b"x".as_slice(); MAX_PACKET_PARTS + 1];
         assert!(matches!(
             PacketParts::new(&excess),
-            Err(Error::TooManyPacketParts { limit: MAX_PACKET_PARTS })
+            Err(Error::TooManyPacketParts {
+                limit: MAX_PACKET_PARTS
+            })
         ));
     }
 

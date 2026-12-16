@@ -20,8 +20,8 @@
 //!   shutdown limitation this variant has that `from_async_device` does not.
 //!
 //! Both build a [`PacketPool`] sized for `buf_len` and receive every packet
-//! straight into one of its slots, so the steady state allocates nothing and
-//! copies nothing at this layer. [`from_async_device_with_pool`] and
+//! straight into one of its slots, so successful receives allocate and copy
+//! nothing at this layer. The blocking bridge boxes only queued errors. [`from_async_device_with_pool`] and
 //! [`from_device_with_pool`] take a pool you built instead, for example to
 //! choose the slot count or to share one pool between several streams.
 //!
@@ -153,11 +153,15 @@ enum Inner {
     /// Backed by a worker thread bridging a blocking `PacketIo::recv` loop —
     /// see [`from_device`]'s docs for its shutdown limitation.
     ThreadBridge {
-        rx: Receiver<Result<PacketBuf>>,
+        rx: Receiver<BridgeItem>,
         control: Arc<BridgeControl>,
         pool: PacketPool,
     },
 }
+
+// Only failures allocate. The queue retains its compact packet-sized slot
+// and keeps the full public error payload rather than truncating byte counts.
+type BridgeItem = std::result::Result<PacketBuf, Box<Error>>;
 
 // The worker and consumer share exactly one control allocation. Neither
 // stop nor wake registration has a separate owner or reference counter.
@@ -394,7 +398,7 @@ where
 /// released, the sender, the shared control and the worker's acquirer (with
 /// its pool handle) are already gone.
 struct WorkerExit<D> {
-    tx: Option<SyncSender<Result<PacketBuf>>>,
+    tx: Option<SyncSender<BridgeItem>>,
     control: Arc<BridgeControl>,
     acq: Acquirer,
     device: Arc<D>,
@@ -429,7 +433,7 @@ fn worker<D: PacketIo>(mut exit: WorkerExit<D>) {
         let result = exit.device.recv(slot.as_mut_slice());
         let item = map_recv(slot, result);
         let terminal = item.as_ref().is_err_and(is_terminal);
-        if tx.send(item).is_err() {
+        if tx.send(item.map_err(Box::new)).is_err() {
             // The stream was dropped.
             break;
         }
@@ -464,7 +468,7 @@ impl Stream for PacketStream {
                 match result {
                     Ok(item) => {
                         control.clear();
-                        Poll::Ready(Some(item))
+                        Poll::Ready(Some(item.map_err(|error| *error)))
                     }
                     Err(TryRecvError::Empty) => Poll::Pending,
                     Err(TryRecvError::Disconnected) => {
@@ -908,6 +912,23 @@ mod tests {
             assert_eq!(native.remaining(), script.len() - expected.len());
             assert_eq!(bridged.remaining(), script.len() - expected.len());
         }
+    }
+
+    #[test]
+    fn bridge_keeps_full_provider_error_and_recovers_its_slot() {
+        let pool = PacketPool::new(1, 8).unwrap();
+        let device = Scripted::new(&[Step::Fail(|| Error::InvalidReceiveCount {
+            capacity: usize::MAX - 1,
+            actual: usize::MAX,
+        })]);
+        let mut stream = from_device_with_pool(Arc::clone(&device), pool.clone());
+        let next = futures::executor::block_on(stream.next()).expect("one terminal error");
+        assert!(matches!(next, Err(Error::InvalidReceiveCount {
+            capacity, actual
+        }) if capacity == usize::MAX - 1 && actual == usize::MAX));
+        assert!(futures::executor::block_on(stream.next()).is_none());
+        wait_released(&device);
+        assert_eq!(pool.available(), 1);
     }
 
     /// Test 3a: the bridge ends right after a terminal error, independently
@@ -1479,7 +1500,7 @@ mod tests {
             let _ = poll_with(&mut stream, &waker);
         }));
         assert!(polled.is_err(), "the clone panic escapes a pending poll");
-        tx.send(Err(Error::BufferTooSmall)).unwrap();
+        tx.send(Err(Box::new(Error::BufferTooSmall))).unwrap();
         assert!(matches!(
             poll_with(&mut stream, &waker),
             Poll::Ready(Some(Err(Error::BufferTooSmall)))
@@ -1487,7 +1508,7 @@ mod tests {
         assert!(control.waker.take().is_none());
 
         assert!(poll_with(&mut stream, Waker::noop()).is_pending());
-        tx.send(Err(Error::BufferTooSmall)).unwrap();
+        tx.send(Err(Box::new(Error::BufferTooSmall))).unwrap();
         assert!(poll_with(&mut stream, &waker).is_ready());
         assert!(control.waker.take().is_none());
         drop(tx);

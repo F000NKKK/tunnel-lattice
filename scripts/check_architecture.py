@@ -34,7 +34,7 @@ UNIX = 'cfg(any(target_os = "linux", target_os = "macos"))'
 WIN = 'cfg(windows)'
 BASE = {edge(CORE), edge(MODEL), edge(PLATFORM)}
 POLICY = {
-    CORE: set(),
+    CORE: {edge("async-lattice-core"), edge("mem-materia-core")},
     MODEL: {edge(CORE), edge("link-lattice-model")},
     PLATFORM: {edge(CORE), edge("ip-lattice-model", optional=True),
                edge("ip-lattice-ipv4", optional=True), edge("ip-lattice-ipv6", optional=True),
@@ -80,6 +80,7 @@ DEP_FEATURES = {
         "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_System_Threading"},
 }
 NO_DEFAULTS = {
+    (CORE, edge("mem-materia-core")),
     (COORD, edge(MATERIA)),
     (COORD, edge("criterion", kind="dev")),
 }
