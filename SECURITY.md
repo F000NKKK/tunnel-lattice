@@ -47,6 +47,8 @@ Native scatter/gather transmission is also in scope: the validated range
 count and lengths must bound native descriptor access, and no borrowed
 range may remain accessible to native I/O after cancellation. Invalid
 input must not cause an out-of-bounds read or an extra packet transmission.
+In the async framing adapter, recycling the original owner while its
+borrowed native operation can still read the payload is a reportable bug.
 
 Changing a device's offload mask is device-wide and affects every queue
 and process using that device (see the backend README), but it needs the

@@ -95,6 +95,12 @@ readiness operation cannot access borrowed ranges after cancellation.
 The platform crate owns these low-level contracts; the async adapter crate
 re-exports them for packet-pool and stream users, and the facade forwards
 them without imposing a dependency from providers to adapters.
+The higher-level `send_framed_packet` adapter lives in `tunnel-lattice-async`:
+it moves an opaque payload owner through a native scatter send alongside
+borrowed header and trailer ranges, returning the identical owner even
+on validation or native failure. The three descriptors live on the stack;
+there is no concatenation or worker. On cancellation the borrowing native
+future is destroyed before the owner can release its storage.
 
 Native async paths should be preferred. The separate blocking adapter for a
 caller-supplied synchronous provider uses a bounded worker and cannot

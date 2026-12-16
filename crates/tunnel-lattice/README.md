@@ -31,3 +31,6 @@ its mandatory TX ring. No hidden staging buffer is introduced.
 Use `AsyncPacketPartsSink` with `PacketParts::new(&ranges)?` and
 `handle.send_parts(parts).await` to send one packet made of borrowed ranges.
 The handle forwards the original descriptors to the native provider.
+For borrowed framing plus an original owned payload, use
+`send_framed_packet(&handle, header, packet, trailer).await`. It returns
+`(packet, result)` even on error and requires the same explicit native sink.

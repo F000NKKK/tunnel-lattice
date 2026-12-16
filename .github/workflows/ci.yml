@@ -196,6 +196,12 @@ jobs:
       - name: cargo +nightly miri test -p tunnel-lattice-async --lib pool
         run: cargo +nightly miri test -p tunnel-lattice-async --lib pool
 
+      - name: cargo +nightly miri test -p tunnel-lattice-async --lib packet_sink
+        run: cargo +nightly miri test -p tunnel-lattice-async --lib packet_sink
+
+      - name: cargo +nightly miri test -p tunnel-lattice-platform --features async --lib packet_parts
+        run: cargo +nightly miri test -p tunnel-lattice-platform --features async --lib packet_parts
+
       - name: cargo +nightly miri test -p tunnel-lattice-platform --features offload
         run: cargo +nightly miri test -p tunnel-lattice-platform --features offload
 

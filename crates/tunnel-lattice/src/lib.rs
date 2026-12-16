@@ -18,6 +18,7 @@ pub use packet_source::EthernetReceiveError;
 #[cfg(feature = "async")]
 pub use tunnel_lattice_async::{
     MateriaPacket, MateriaPool, PacketBuf, PacketPool, PacketStream, PooledPacketSource,
+    send_framed_packet,
 };
 #[cfg(feature = "async")]
 mod packet_source;

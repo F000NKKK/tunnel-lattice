@@ -56,6 +56,21 @@ device.send_parts(PacketParts::new(&ranges)?).await?;
 Up to 64 nonempty ranges are sent in one operation without user-space
 concatenation. Wintun still copies directly into its mandatory TX ring.
 
+To retain an owned payload while sending borrowed framing, use the
+`tunnel-lattice-async` adapter (also exposed by the facade):
+
+```rust,ignore
+use tunnel_lattice::send_framed_packet;
+
+let (packet, result) = send_framed_packet(&device, &header, packet, &[]).await;
+result?;
+drop(packet);
+```
+
+The packet owner is returned unchanged even when framing validation or
+native transmission fails. This sends one complete device packet, not a
+batch, and does not compute protocol headers or checksums.
+
 There is no default backend. Enable the feature for the target OS, or
 construct `Tunnel::new` with your own implementation of the platform
 traits. `tun-rs`, Tokio and async-io are not library dependencies; the

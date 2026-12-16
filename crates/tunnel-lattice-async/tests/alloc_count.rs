@@ -31,9 +31,9 @@ use futures::executor::block_on;
 use futures::{Stream, StreamExt};
 use tunnel_lattice_async::{
     Error, PacketBuf, PacketPool, PacketStream, Result, from_async_device,
-    from_async_device_with_pool, from_device, from_device_with_pool,
+    from_async_device_with_pool, from_device, from_device_with_pool, send_framed_packet,
 };
-use tunnel_lattice_platform::{AsyncPacketIo, PacketIo};
+use tunnel_lattice_platform::{AsyncPacketIo, AsyncPacketPartsSink, PacketIo, PacketParts};
 
 struct Counting;
 
@@ -477,6 +477,35 @@ fn send_batch_zero_alloc() {
     }
 }
 
+struct ScatterSink;
+
+impl AsyncPacketPartsSink for ScatterSink {
+    async fn send_parts(&self, parts: PacketParts<'_>) -> Result<usize> {
+        assert_eq!(parts.part_count(), 3);
+        for range in parts.iter() {
+            black_box(range);
+        }
+        Ok(parts.byte_len())
+    }
+}
+
+/// A framed packet's owner is reused, and no send allocates at this layer.
+fn send_framed_packet_zero_alloc() {
+    let sink = ScatterSink;
+    let mut packet = Box::<[u8]>::from([0xA5; PAYLOAD]);
+    let address = packet.as_ptr();
+    let before = allocs();
+    for _ in 0..K2 {
+        let (returned, result) = block_on(send_framed_packet(&sink, b"H", packet, b"T"));
+        assert_eq!(result.unwrap(), PAYLOAD + 2);
+        assert_eq!(returned.as_ptr(), address);
+        packet = returned;
+    }
+    let count = allocs() - before;
+    println!("send_framed_packet_zero_alloc: packets={K2} allocs={count}");
+    assert_eq!(count, 0, "framed send must not allocate per packet");
+}
+
 /// Stride of a 1500-byte slot: `align_up(1500 + 1, 64)`.
 const STRIDE: usize = 1536;
 
@@ -533,5 +562,6 @@ fn main() {
     native_stream_exhausted_zero_alloc();
     bridge_stream_zero_alloc_steady_state();
     send_batch_zero_alloc();
+    send_framed_packet_zero_alloc();
     stream_owned_peak_bytes();
 }

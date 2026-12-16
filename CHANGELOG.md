@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Added `send_framed_packet` in `tunnel-lattice-async` and the facade to
+  transmit a borrowed header, original owned payload and borrowed trailer
+  as one native scatter/gather packet. The adapter returns the same owner
+  on validation or native failure and releases it after cancellation of
+  the borrowing operation. Added pointer, lifetime and allocation tests.
+
 - Added native `AsyncPacketPartsSink` and validated `PacketParts` for a single
   packet of borrowed ranges. Linux and Darwin use bounded scatter/gather
   descriptors; Wintun copies each range directly into its TX reservation.

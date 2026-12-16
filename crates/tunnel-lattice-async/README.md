@@ -46,6 +46,22 @@ let ranges: [&[u8]; 2] = [&header, packet.as_ref()];
 device.send_parts(PacketParts::new(&ranges)?).await?;
 ```
 
+Use `send_framed_packet` when the payload owner itself should move into
+the send and be returned unchanged on every completion:
+
+```rust,ignore
+use tunnel_lattice_async::send_framed_packet;
+
+let (packet, result) = send_framed_packet(&device, &header, packet, &trailer).await;
+result?;
+drop(packet);
+```
+
+The borrowed ranges can be empty, but the complete packet must not be.
+The adapter performs no payload assembly, checksum generation or hidden
+worker allocation. Cancellation drops the native borrowing operation
+before releasing the packet owner.
+
 This does not add a blanket sending adapter for blocking providers or
 remove device-required kernel/ring copies.
 
