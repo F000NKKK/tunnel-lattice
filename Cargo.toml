@@ -28,6 +28,7 @@ link-lattice-ethernet = { git = "https://github.com/F000NKKK/link-lattice", rev 
 link-lattice-backend-darwin = { git = "https://github.com/F000NKKK/link-lattice", rev = "4bfa7e7a240cfe6671835eb9159e8822683972b8", version = "0.1.0" }
 # Temporary exact revisions until shared typed error APIs are published.
 async-lattice = { git = "https://github.com/F000NKKK/async-lattice", rev = "18b30798229188ff63cfe23154823ab45b36b459", version = "=0.2.0" }
+async-lattice-core = { git = "https://github.com/F000NKKK/async-lattice", rev = "18b30798229188ff63cfe23154823ab45b36b459", version = "=0.2.0" }
 mem-materia = { git = "https://github.com/F000NKKK/mem-materia", rev = "25c91ff1b7e7843b7670d72c43590a0e9af6529d", version = "=0.2.0", default-features = false }
 tunnel-lattice-core = { path = "crates/tunnel-lattice-core", version = "0.7.0" }
 tunnel-lattice-model = { path = "crates/tunnel-lattice-model", version = "0.7.0" }
