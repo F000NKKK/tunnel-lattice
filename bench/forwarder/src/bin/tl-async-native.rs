@@ -9,7 +9,8 @@ mod platform {
     use async_lattice::{executor::TaskSpawner, native::ThreadPool};
     use futures_util::StreamExt;
     use tunnel_lattice::{
-        DeviceConfig, DeviceKind, Handle, LinuxBackend, LinuxDevice, PacketStream, Tunnel,
+        AsyncPacketSink, DeviceConfig, DeviceKind, Handle, LinuxBackend, LinuxDevice, PacketStream,
+        Tunnel,
     };
 
     use tunnel_lattice_bench_forwarder::cli::{Args, SkipCounter, fatal, ready};
@@ -33,11 +34,16 @@ mod platform {
         let _signal = signal;
         while let Some(item) = packets.next().await {
             match item {
-                Ok(packet) => match dst.send_async(&packet).await {
-                    Ok(n) if n == packet.len() => {}
-                    Ok(_) => fatal(direction, "short TUN packet write"),
-                    Err(error) => fatal(direction, error),
-                },
+                Ok(packet) => {
+                    let (packet, result) = dst.send_packet(packet).await;
+                    let len = packet.len();
+                    drop(packet);
+                    match result {
+                        Ok(n) if n == len => {}
+                        Ok(_) => fatal(direction, "short TUN packet write"),
+                        Err(error) => fatal(direction, error),
+                    }
+                }
                 Err(tunnel_lattice::Error::BufferTooSmall) => {
                     SKIPPED.record(direction);
                 }
