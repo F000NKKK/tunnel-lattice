@@ -46,7 +46,11 @@ Tunnel Lattice follows standard Rust ecosystem conventions:
 - Changes to `crates/tunnel-lattice-async/src/pool.rs`, which holds all of
   that crate's `unsafe` code, should pass
   `cargo +nightly miri test -p tunnel-lattice-async --lib pool`. CI runs
-  this as a non-blocking job.
+  this as a non-blocking job, alongside focused `packet_sink` and
+  platform `packet_parts` checks. The non-blocking offload Miri suite runs
+  separately in three shards: the two deterministic fuzz tests and every
+  remaining test. The complete local command is
+  `cargo +nightly miri test -p tunnel-lattice-platform --features offload`.
 - Commit messages should be clear and descriptive.
 
 ## Benchmarks

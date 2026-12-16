@@ -208,22 +208,15 @@ jobs:
       - name: cargo bench -p tunnel-lattice-async --no-run
         run: cargo bench -p tunnel-lattice-async --no-run
 
-  # Runs the packet-pool unit tests (the only `unsafe` in
-  # tunnel-lattice-async: the slab allocation and slot views) under Miri to
-  # catch undefined behaviour the ordinary tests cannot see, and the
-  # platform crate's segmentation-offload codec and engine tests
-  # (`--features offload`): safe code that parses and rewrites raw packet
-  # bytes, so Miri backs its slicing and length arithmetic. Non-blocking:
-  # Miri needs a nightly toolchain, which can break independently of this
-  # repository, so a failure here is reported but does not fail the run.
-  # The `pool` filter selects `pool::tests::*`; tunnel-lattice-async has no
-  # features of its own, so one Linux job covers it.
+  # Keep the focused ownership checks independent of the slower offload
+  # suite so an offload timeout cannot cancel their result. Miri is
+  # non-blocking because nightly can fail independently of this repository.
   miri:
+    # Preserve the existing check name for branch protection; the full
+    # offload result is now reported by the separate miri-offload jobs.
     name: miri (tunnel-lattice-async pool, platform offload, non-blocking)
     runs-on: ubuntu-latest
     continue-on-error: true
-    # The offload codec tests build 64 KiB frames, which Miri interprets
-    # slowly; cap the job so a slow run cannot hold the workflow open.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -245,8 +238,67 @@ jobs:
       - name: cargo +nightly miri test -p tunnel-lattice-platform --features async --lib packet_parts
         run: cargo +nightly miri test -p tunnel-lattice-platform --features async --lib packet_parts
 
-      - name: cargo +nightly miri test -p tunnel-lattice-platform --features offload
-        run: cargo +nightly miri test -p tunnel-lattice-platform --features offload
+  # The two deterministic 20,000-iteration offload fuzz tests are slow
+  # under Miri. Run each separately and keep the rest of the original
+  # suite, using exactly the same tests and iteration counts as before.
+  miri-offload:
+    name: miri offload (${{ matrix.shard }}, non-blocking)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: remaining
+            timeout: 90
+          - shard: plan-fuzz
+            timeout: 60
+          - shard: split-fuzz
+            timeout: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust (nightly + miri)
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+
+      - name: cargo miri setup
+        run: cargo +nightly miri setup
+
+      - name: Run offload Miri shard
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          prefix=backend::offload::codec::tests::coalescing::
+          plan_test="${prefix}fuzz_plan_run_never_panics_and_round_trips"
+          split_test="${prefix}fuzz_split_never_panics"
+          cmd=(cargo +nightly miri test -p tunnel-lattice-platform --features offload)
+
+          # libtest succeeds when a filter matches zero tests. Verify both
+          # exact names before partitioning so a rename cannot hide coverage.
+          tests=$("${cmd[@]}" -- --list)
+          grep -Fxq "$plan_test: test" <<< "$tests"
+          grep -Fxq "$split_test: test" <<< "$tests"
+
+          case "$SHARD" in
+            remaining)
+              "${cmd[@]}" -- --skip "$plan_test" --skip "$split_test"
+              ;;
+            plan-fuzz)
+              "${cmd[@]}" -- "$plan_test" --exact
+              ;;
+            split-fuzz)
+              "${cmd[@]}" -- "$split_test" --exact
+              ;;
+            *)
+              echo "Unknown Miri shard: $SHARD" >&2
+              exit 1
+              ;;
+          esac
 
   # Keeps the iperf3 forwarder benchmark (bench/forwarder,
   # scripts/bench-forward.sh) building, linted and tested on every push and
