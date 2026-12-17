@@ -89,7 +89,7 @@ Provider size limits still apply.
   default, and the same provided `recv_batch`, awaiting `recv` once.
 
 ### Capabilities
-- 🧩 **`Capability`**: a `bitflags` set of runtime-dependent features:
+- 🧩 **`Capability`**: a Cap Potentia native set of runtime-dependent features:
   `DEVICE_MUTATION`, `PERSISTENT_DEVICES`, `TAP_DEVICES`, `MULTI_QUEUE`,
   `NATIVE_ASYNC`, `MAC_MUTATION`, `SEGMENTATION_OFFLOAD`.
   `SEGMENTATION_OFFLOAD` is reported on an open handle only, never for the
@@ -98,7 +98,7 @@ Provider size limits still apply.
   `send_batch` may coalesce adjacent packets of one flow into one native
   write), while every receive still returns exactly one packet with no
   offload header.
-- 🧩 **`CapabilityProvider`**: reports which of them a connected device has.
+- 🧩 **`CapabilityProvider`**: the shared Cap Potentia provider trait, with `Set = Capability` for Tunnel hosts and devices.
   A backend may implement it too, answering for the host before any device
   is opened (for example whether a TAP driver is installed); an open
   device then adds the flags that exist only per handle. The answer is

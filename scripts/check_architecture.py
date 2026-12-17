@@ -38,7 +38,7 @@ POLICY = {
     MODEL: {edge(CORE), edge("link-lattice-model")},
     PLATFORM: {edge(CORE), edge("ip-lattice-model", optional=True),
                edge("ip-lattice-ipv4", optional=True), edge("ip-lattice-ipv6", optional=True),
-               edge("transport-lattice-tcp", optional=True), edge("transport-lattice-udp", optional=True), edge("bitflags"), edge("libc", target("linux"), kind="dev")},
+               edge("transport-lattice-tcp", optional=True), edge("transport-lattice-udp", optional=True), edge("cap-potentia-core"), edge("libc", target("linux"), kind="dev")},
     COORD: {edge(ASYNC), edge(MATERIA), edge(CORE), edge(PLATFORM), edge("futures"), edge("criterion", kind="dev")},
     LINUX: BASE | {edge("link-lattice-backend-linux", target("linux")),
                    edge(ASYNC, target("linux"), True), edge("libc", target("linux"))},
@@ -80,6 +80,7 @@ DEP_FEATURES = {
         "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_System_Threading"},
 }
 NO_DEFAULTS = {
+    (PLATFORM, edge("cap-potentia-core")),
     (CORE, edge("mem-materia-core")),
     (COORD, edge(MATERIA)),
     (COORD, edge("criterion", kind="dev")),
@@ -118,6 +119,12 @@ def violations(metadata):
                     actual = dep.get("path")
                     if actual is None or Path(actual).resolve() != expected.resolve():
                         errors.append(f"{name}: {other} must refer to its workspace member")
+            if other == "cap-potentia-core" and (
+                dep.get("source") != "registry+https://github.com/rust-lang/crates.io-index"
+                or dep.get("req") != "=0.1.0"
+                or dep.get("path") is not None
+            ):
+                errors.append(f"{name}: Cap Potentia must be published crates.io 0.1.0")
             expected = DEP_FEATURES.get((name, key), set())
             if set(dep["features"]) != expected:
                 errors.append(f"{name}: unexpected feature requests on {other}")
@@ -144,7 +151,10 @@ def fixture():
                 {"name": dep, "kind": None if kind == "normal" else kind, "optional": opt, "target": cfg,
                  "features": sorted(DEP_FEATURES.get((name, edge(dep, cfg, opt, kind)), set())),
                  "uses_default_features": (name, edge(dep, cfg, opt, kind)) not in NO_DEFAULTS,
-                 "path": str(ROOT / "crates" / dep) if dep in POLICY else None}
+                 "path": str(ROOT / "crates" / dep) if dep in POLICY else None,
+                 "source": "registry+https://github.com/rust-lang/crates.io-index"
+                 if dep == "cap-potentia-core" else None,
+                 "req": "=0.1.0" if dep == "cap-potentia-core" else None}
                 for dep, cfg, opt, kind in sorted(edges, key=repr)
             ],
             "features": {key: sorted(value)

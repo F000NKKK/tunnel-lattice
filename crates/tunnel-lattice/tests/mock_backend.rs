@@ -65,6 +65,7 @@ impl MockBackend {
 }
 
 impl CapabilityProvider for MockBackend {
+    type Set = Capability;
     fn capabilities(&self) -> Capability {
         Capability::DEVICE_MUTATION | Capability::TAP_DEVICES
     }
@@ -226,6 +227,7 @@ impl DeviceMutator for MockDevice {
 }
 
 impl CapabilityProvider for MockDevice {
+    type Set = Capability;
     fn capabilities(&self) -> Capability {
         let base =
             Capability::DEVICE_MUTATION | Capability::PERSISTENT_DEVICES | Capability::MULTI_QUEUE;

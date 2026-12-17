@@ -94,6 +94,11 @@ methods on an executor thread and the blocking methods only on ordinary
 threads. Consult [architecture](ARCHITECTURE.md) for packet and ownership
 contracts.
 
+Capability discovery uses Cap Potentia Core 0.1.0. Backend and device
+implementations of `CapabilityProvider` declare `type Set = Capability`.
+A feature report does not grant authorization or guarantee that opening a
+particular device will succeed; the operation remains authoritative.
+
 ## Local checks and benchmarks
 
 ```sh

@@ -214,6 +214,7 @@ impl DeviceProvider for DarwinBackend {
 
 #[cfg(target_os = "macos")]
 impl CapabilityProvider for DarwinBackend {
+    type Set = Capability;
     fn capabilities(&self) -> Capability {
         let capabilities = Capability::DEVICE_MUTATION | Capability::TAP_DEVICES;
         #[cfg(feature = "async")]
@@ -224,6 +225,7 @@ impl CapabilityProvider for DarwinBackend {
 
 #[cfg(target_os = "macos")]
 impl CapabilityProvider for DarwinDevice {
+    type Set = Capability;
     fn capabilities(&self) -> Capability {
         let mut capabilities = Capability::DEVICE_MUTATION;
         if matches!(&self.native, NativeDevice::Tap(_)) {

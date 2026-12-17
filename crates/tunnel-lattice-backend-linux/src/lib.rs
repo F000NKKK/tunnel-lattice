@@ -382,6 +382,7 @@ const HOST_CAPABILITIES: Capability = Capability::DEVICE_MUTATION
     });
 
 impl CapabilityProvider for LinuxBackend {
+    type Set = Capability;
     fn capabilities(&self) -> Capability {
         HOST_CAPABILITIES
     }
@@ -389,6 +390,7 @@ impl CapabilityProvider for LinuxBackend {
 
 /// The host capabilities, plus `MAC_MUTATION` on a TAP handle.
 impl CapabilityProvider for LinuxDevice {
+    type Set = Capability;
     fn capabilities(&self) -> Capability {
         match self.kind {
             DeviceKind::Tap => HOST_CAPABILITIES | Capability::MAC_MUTATION,

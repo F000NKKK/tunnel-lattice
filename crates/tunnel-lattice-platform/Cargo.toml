@@ -9,7 +9,7 @@ homepage.workspace = true
 documentation.workspace = true
 categories.workspace = true
 keywords.workspace = true
-description = "Generic provider traits and Capability contract between the model and platform backends. Depends on tunnel-lattice-core; offload uses the canonical IP checksum. Never depends on tunnel-lattice-model."
+description = "Generic provider traits and Capability contract between the model and platform backends. Uses Cap Potentia Core and tunnel-lattice-core; offload uses the canonical IP checksum. Never depends on tunnel-lattice-model."
 readme = "README.md"
 
 [package.metadata.docs.rs]
@@ -40,7 +40,7 @@ transport-lattice-tcp = { workspace = true, optional = true }
 transport-lattice-udp = { workspace = true, optional = true }
 ip-lattice-model = { workspace = true, optional = true }
 tunnel-lattice-core = { workspace = true }
-bitflags = { workspace = true }
+cap-potentia-core.workspace = true
 
 # Test-only: pins the `errno` constants of `backend::errno::linux` against
 # the C library's values. The crate itself never depends on `libc`.

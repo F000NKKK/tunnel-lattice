@@ -609,6 +609,7 @@ impl tunnel_lattice_platform::DeviceProvider for WindowsBackend {
 
 #[cfg(feature = "async")]
 impl tunnel_lattice_platform::CapabilityProvider for WindowsBackend {
+    type Set = tunnel_lattice_platform::Capability;
     fn capabilities(&self) -> tunnel_lattice_platform::Capability {
         use tunnel_lattice_platform::Capability;
         Capability::DEVICE_MUTATION | Capability::NATIVE_ASYNC
@@ -617,6 +618,7 @@ impl tunnel_lattice_platform::CapabilityProvider for WindowsBackend {
 
 #[cfg(feature = "async")]
 impl tunnel_lattice_platform::CapabilityProvider for WindowsDevice {
+    type Set = tunnel_lattice_platform::Capability;
     fn capabilities(&self) -> tunnel_lattice_platform::Capability {
         use tunnel_lattice_platform::Capability;
         Capability::DEVICE_MUTATION | Capability::NATIVE_ASYNC

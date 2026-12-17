@@ -53,7 +53,7 @@ pub trait ConnectedDevice:
     PacketIo
     + DeviceObserver<Device = Device>
     + DeviceMutator<DeviceConfigPatch = DeviceConfigPatch>
-    + CapabilityProvider
+    + CapabilityProvider<Set = Capability>
 {
 }
 
@@ -61,7 +61,7 @@ impl<T> ConnectedDevice for T where
     T: PacketIo
         + DeviceObserver<Device = Device>
         + DeviceMutator<DeviceConfigPatch = DeviceConfigPatch>
-        + CapabilityProvider
+        + CapabilityProvider<Set = Capability>
 {
 }
 
@@ -90,6 +90,7 @@ impl<B> Tunnel<B> {
     /// struct Minimal;
     ///
     /// impl CapabilityProvider for Minimal {
+    ///     type Set = Capability;
     ///     fn capabilities(&self) -> Capability {
     ///         Capability::empty()
     ///     }
@@ -105,7 +106,7 @@ impl<B> Tunnel<B> {
 
 impl<B> Tunnel<B>
 where
-    B: CapabilityProvider,
+    B: CapabilityProvider<Set = Capability>,
 {
     /// Returns the capabilities the backend reports for this host before
     /// any device is opened.
@@ -397,7 +398,7 @@ where
 #[cfg(feature = "async")]
 impl<D> Handle<D>
 where
-    D: PacketIo + AsyncPacketIo + CapabilityProvider + Send + Sync + 'static,
+    D: PacketIo + AsyncPacketIo + CapabilityProvider<Set = Capability> + Send + Sync + 'static,
 {
     /// Returns a `futures::Stream` of received packets.
     ///
@@ -617,6 +618,7 @@ mod stream_tests {
     }
 
     impl CapabilityProvider for Mock {
+        type Set = Capability;
         fn capabilities(&self) -> Capability {
             if self.native {
                 Capability::NATIVE_ASYNC
