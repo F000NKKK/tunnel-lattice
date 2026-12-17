@@ -1,5 +1,10 @@
 //! Tunnel-specific error translation for Link Lattice's namespace-bound
-//! rtnetlink socket. The wire protocol and MAC operations belong to Link.
+//! rtnetlink control socket. The wire protocol and link mutations belong to
+//! Link; this adapter preserves Tunnel's error contract.
+//!
+//! A finite control timeout maps to `Platform(Linux(ETIMEDOUT))` and does
+//! not prove that a requested mutation was not applied. Observe the device
+//! snapshot before retrying an operation whose result is uncertain.
 
 use std::io;
 
