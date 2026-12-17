@@ -57,6 +57,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn non_os_control_errors_keep_their_specific_semantics() {
+        assert!(map(io::Error::from(io::ErrorKind::InvalidInput)).is_invalid_state());
+        assert!(map(io::Error::from(io::ErrorKind::Unsupported)).is_unsupported());
+        assert!(matches!(
+            map(io::Error::from(io::ErrorKind::TimedOut)),
+            Error::Platform(tunnel_lattice_core::PlatformErrorCode::Linux(libc::ETIMEDOUT))
+        ));
+        assert!(matches!(
+            map(io::Error::other("decoder failure")),
+            Error::Platform(tunnel_lattice_core::PlatformErrorCode::Unknown)
+        ));
+    }
+
+    #[test]
     fn native_netlink_errors_keep_tunnel_semantics() {
         assert!(map(io::Error::from_raw_os_error(libc::ENODEV)).is_not_found());
         assert!(map(io::Error::from_raw_os_error(libc::EPERM)).is_permission_denied());
