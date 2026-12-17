@@ -62,7 +62,9 @@ mod tests {
         assert!(map(io::Error::from(io::ErrorKind::Unsupported)).is_unsupported());
         assert!(matches!(
             map(io::Error::from(io::ErrorKind::TimedOut)),
-            Error::Platform(tunnel_lattice_core::PlatformErrorCode::Linux(libc::ETIMEDOUT))
+            Error::Platform(tunnel_lattice_core::PlatformErrorCode::Linux(
+                libc::ETIMEDOUT
+            ))
         ));
         assert!(matches!(
             map(io::Error::other("decoder failure")),
@@ -81,7 +83,9 @@ mod tests {
         ));
         assert!(matches!(
             map(io::Error::from(io::ErrorKind::TimedOut)),
-            Error::Platform(tunnel_lattice_core::PlatformErrorCode::Linux(libc::ETIMEDOUT))
+            Error::Platform(tunnel_lattice_core::PlatformErrorCode::Linux(
+                libc::ETIMEDOUT
+            ))
         ));
     }
 }
