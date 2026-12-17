@@ -39,6 +39,10 @@ fn map(error: io::Error) -> Error {
     match error.kind() {
         io::ErrorKind::InvalidInput => Error::InvalidState,
         io::ErrorKind::Unsupported => Error::Unsupported,
+        // Link's rtnetlink control calls have a finite deadline. Preserve a
+        // timeout as a retryable native condition rather than disguising it
+        // as a malformed kernel reply.
+        io::ErrorKind::TimedOut => errno::platform(libc::ETIMEDOUT),
         _ => errno::malformed(),
     }
 }
@@ -55,6 +59,10 @@ mod tests {
         assert!(matches!(
             map(io::Error::from_raw_os_error(libc::EINTR)),
             Error::Platform(tunnel_lattice_core::PlatformErrorCode::Linux(libc::EINTR))
+        ));
+        assert!(matches!(
+            map(io::Error::from(io::ErrorKind::TimedOut)),
+            Error::Platform(tunnel_lattice_core::PlatformErrorCode::Linux(libc::ETIMEDOUT))
         ));
     }
 }
