@@ -16,6 +16,11 @@ The Cargo metadata policy reviews the manifest edges; CI also checks resolved
 normal, build and test dependencies. `bench/forwarder` is an unpublished,
 separate workspace. Only its raw comparison binaries use the reference
 library and its original runtimes. The native benchmark graph stays isolated.
+The resolved all-features architecture check enforces single published
+Async/Materia 0.5.0 and Cap Potentia 0.1.0 package identities and one pinned
+revision per Link, IP and Transport repository. Capability sets and provider
+traits come from Cap Potentia; Tunnel owns only its domain flags and device
+semantics.
 
 ## Native providers
 
@@ -65,7 +70,7 @@ this is not ownership transfer from RX to TX.
 associated type rather than forcing all providers into one allocation type.
 A native Wintun handle returns `WindowsPacket`; a device wrapped with
 `Handle::pooled_packet_source(&pool)` receives into an explicit Materia
-0.2.0 slab lease and returns `Buffer<PoolLease>` with the valid range. The
+0.5.0 slab lease and returns `Buffer<PoolLease>` with the valid range. The
 adapter never copies packet bytes or starts workers. Pool exhaustion is
 reported before I/O, and cancellation or error drops the lease. A live
 returned owner retains its storage independently of the source. Provider

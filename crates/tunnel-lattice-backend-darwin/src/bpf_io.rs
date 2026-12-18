@@ -406,7 +406,7 @@ mod tests {
                 .await;
                 assert!(matches!(
                     result,
-                    async_lattice::runtime::timer::TimeoutResult::Elapsed
+                    Err(async_lattice::runtime::timer::TimeoutError::Elapsed)
                 ));
                 frame[14..].fill(0x5a);
                 right.send(&reactor, &frame).await.unwrap();

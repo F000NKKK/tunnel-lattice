@@ -1,6 +1,6 @@
 # Tunnel Lattice
 
-Нативные устройства TUN/TAP на Rust с реактором Async Lattice,
+Нативные устройства TUN/TAP на Rust с реактором Async Lattice 0.5.0,
 который передаёт вызывающее приложение.
 
 Для обнаружения возможностей используется Cap Potentia Core 0.1.0.
@@ -22,7 +22,7 @@
 в один TX-слот без промежуточного пакета; копия в кольцо остаётся.
 
 Новый `AsyncPacketSource` доступен и через `Handle` для нативного Wintun.
-Для устройств с заимствованным I/O создайте `MateriaPool` и используйте
+Для устройств с заимствованным I/O создайте `MateriaPool` (Mem Materia 0.5.0) и используйте
 `handle.pooled_packet_source(&pool)?.recv_packet().await`, импортировав
 `AsyncPacketSource`. При исчерпании пула возвращается `Error::PoolExhausted`
 до чтения устройства. `MateriaPacket` владеет исходным слотом и диапазоном
@@ -103,6 +103,7 @@ let device = tunnel.open(tunnel_lattice::DeviceConfig::new(tunnel_lattice::Devic
 ```sh
 python3 scripts/check_architecture.py --self-test
 python3 scripts/check_architecture.py
+python3 scripts/check_architecture.py --resolved
 cargo test --workspace --all-features
 ```
 

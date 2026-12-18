@@ -26,7 +26,7 @@ nothing at this layer. This crate imposes no Tokio, async-std, or smol
 dependency. The blocking bridge uses the shared `async-lattice` waker slot;
 the legacy packet pool and native I/O remain tunnel-specific.
 
-The unreleased `PooledPacketSource` uses the canonical Mem Materia 0.2.0
+The unreleased `PooledPacketSource` uses the canonical Mem Materia 0.5.0
 slab supplied by the caller instead. It implements `AsyncPacketSource`
 and returns `MateriaPacket = Buffer<PoolLease>`. Exhaustion is explicit,
 no worker or fallback allocation occurs, and dropping an in-flight receive

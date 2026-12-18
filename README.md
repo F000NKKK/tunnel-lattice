@@ -1,6 +1,6 @@
 # Tunnel Lattice
 
-Native Rust TUN/TAP devices on the caller's Async Lattice reactor.
+Native Rust TUN/TAP devices on the caller's Async Lattice 0.5.0 reactor.
 
 | Feature | Native provider | Scope |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ ranges directly into one driver TX slot; the native ring copy remains.
 
 The unreleased `AsyncPacketSource` contract also exposes native Wintun
 ownership through the facade handle. For borrowed-I/O devices, explicitly
-create a `MateriaPool` (the Mem Materia slab) and use
+create a `MateriaPool` (the Mem Materia 0.5.0 slab) and use
 `handle.pooled_packet_source(&pool)?.recv_packet().await`. Import
 `AsyncPacketSource` for the method. Exhaustion returns `Error::PoolExhausted`
 without consuming a packet. The returned `MateriaPacket` owns the original
@@ -104,6 +104,7 @@ particular device will succeed; the operation remains authoritative.
 ```sh
 python3 scripts/check_architecture.py --self-test
 python3 scripts/check_architecture.py
+python3 scripts/check_architecture.py --resolved
 cargo test --workspace --all-features
 ```
 
