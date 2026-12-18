@@ -20,10 +20,10 @@ FOUNDATION = CORE
 ASYNC = "async-lattice"
 MATERIA = "mem-materia"
 REGISTRY_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
-FOUNDATIONS = {ASYNC: "0.5.0", MATERIA: "0.5.0", "cap-potentia": "0.1.0"}
+FOUNDATIONS = {ASYNC: "0.5.0", MATERIA: "0.5.0", "cap-potentia": "0.1.0", "link-lattice": "0.1.0"}
 REQUIRED_FOUNDATIONS = {ASYNC, "async-lattice-core", MATERIA,
-                        "mem-materia-core", "cap-potentia-core"}
-GIT_FAMILIES = ("link-lattice", "ip-lattice", "transport-lattice")
+                        "mem-materia-core", "cap-potentia-core", "link-lattice-model"}
+GIT_FAMILIES = ("ip-lattice", "transport-lattice")
 BACKENDS = {"linux": LINUX, "macos": DARWIN, "windows": WINDOWS}
 
 
@@ -70,7 +70,7 @@ def resolved_fixture():
          "id": name + "@" + foundation_version(name)}
         for name in sorted(REQUIRED_FOUNDATIONS)
     ]
-    for family, suffix in (("link-lattice", "-model"), ("ip-lattice", "-model"),
+    for family, suffix in (("ip-lattice", "-model"),
                            ("transport-lattice", "-tcp")):
         packages.append({"name": family + suffix, "version": "0.1.0",
                          "source": f"git+https://github.com/F000NKKK/{family}?rev=abc#abc",
@@ -330,6 +330,14 @@ class BoundaryTests(unittest.TestCase):
                 dep = next(p for p in data["packages"] if p["name"] == name)
                 dep["source"] = None
                 self.assertTrue(any("expected registry" in e for e in resolved_violations(data)))
+
+    def test_resolved_link_wrong_version_and_duplicate(self):
+        data = resolved_fixture()
+        link = next(p for p in data["packages"] if p["name"] == "link-lattice-model")
+        data["packages"].append(dict(link, version="0.2.0"))
+        errors = resolved_violations(data)
+        self.assertTrue(any("expected registry" in e for e in errors))
+        self.assertTrue(any("multiple resolved identities" in e for e in errors))
 
     def test_resolved_duplicate_and_missing_foundation(self):
         data = resolved_fixture()
