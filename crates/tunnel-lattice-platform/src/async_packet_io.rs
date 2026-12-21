@@ -101,7 +101,7 @@ pub trait AsyncPacketIo {
         }
     }
 
-    /// Writes one packet from `buf`.
+    /// Writes one whole packet from `buf`; on success returns `buf.len()`.
     ///
     /// # Cancellation
     ///
@@ -129,7 +129,8 @@ pub trait AsyncPacketIo {
     /// The provided implementation awaits [`Self::send`] for each packet in
     /// turn and stops at the first failure. A backend overrides it when it
     /// can send several packets more cheaply; an override keeps the same
-    /// contract.
+    /// contract. The default also stops on a provider's inconsistent byte
+    /// count, with the same unknown-delivery case as the synchronous default.
     ///
     /// # Cancellation
     ///
@@ -146,7 +147,9 @@ pub trait AsyncPacketIo {
     {
         async move {
             for (sent, packet) in packets.iter().enumerate() {
-                if let Err(error) = self.send(packet).await {
+                if let Err(error) =
+                    crate::packet_io::whole_send(self.send(packet).await, packet.len())
+                {
                     return if sent == 0 { Err(error) } else { Ok(sent) };
                 }
             }
@@ -164,7 +167,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::task::{Context, Poll, Waker};
 
-    use tunnel_lattice_core::{Error, Result};
+    use tunnel_lattice_core::{Error, PlatformErrorCode, Result};
 
     use super::AsyncPacketIo;
 
@@ -173,6 +176,7 @@ mod tests {
     enum Outcome {
         Send,
         Fail,
+        Count(usize),
         /// Stays `Pending` forever, sending nothing.
         Hang,
     }
@@ -188,6 +192,7 @@ mod tests {
         hold_recv: AtomicBool,
         /// `recv` polls so far.
         recv_polls: AtomicUsize,
+        send_polls: AtomicUsize,
     }
 
     impl Mock {
@@ -198,6 +203,7 @@ mod tests {
                 inbox: Mutex::new(VecDeque::new()),
                 hold_recv: AtomicBool::new(false),
                 recv_polls: AtomicUsize::new(0),
+                send_polls: AtomicUsize::new(0),
             }
         }
 
@@ -244,6 +250,7 @@ mod tests {
         /// `Pending` sent nothing.
         fn send(&self, buf: &[u8]) -> impl Future<Output = Result<usize>> + Send {
             std::future::poll_fn(move |_| {
+                self.send_polls.fetch_add(1, Ordering::SeqCst);
                 let mut sent = self.sent.lock().unwrap();
                 match (self.outcome)(sent.len()) {
                     Outcome::Send => {
@@ -251,6 +258,7 @@ mod tests {
                         Poll::Ready(Ok(buf.len()))
                     }
                     Outcome::Fail => Poll::Ready(Err(Error::Disconnected)),
+                    Outcome::Count(n) => Poll::Ready(Ok(n)),
                     Outcome::Hang => Poll::Pending,
                 }
             })
@@ -313,6 +321,27 @@ mod tests {
             ready(mock.send_batch(&PACKETS[2..])),
             Err(Error::Disconnected)
         ));
+    }
+
+    #[test]
+    fn inconsistent_byte_counts_stop_at_the_whole_packet_prefix() {
+        let first = Mock::new(|_| Outcome::Count(0));
+        assert!(matches!(
+            ready(first.send_batch(&PACKETS)),
+            Err(Error::Platform(PlatformErrorCode::Unknown))
+        ));
+        assert_eq!(first.send_polls.load(Ordering::SeqCst), 1);
+
+        let second = Mock::new(|sent| {
+            if sent == 0 {
+                Outcome::Send
+            } else {
+                Outcome::Count(99)
+            }
+        });
+        assert_eq!(ready(second.send_batch(&PACKETS)).unwrap(), 1);
+        assert_eq!(second.sent(), PACKETS[..1]);
+        assert_eq!(second.send_polls.load(Ordering::SeqCst), 2);
     }
 
     #[test]

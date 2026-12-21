@@ -17,11 +17,11 @@ keywords = ["cross-platform","rust","networking","tunnel","tun"]
 # net-lattice's workspace-dependency pattern (see ARCHITECTURE.md's API
 # Stability Rules for why each crate's version is independent).
 [workspace.dependencies]
-ip-lattice-ipv4 = { git = "https://github.com/F000NKKK/ip-lattice", rev = "299e7d397a52697ef1822ffb474552a58e670860", version = "0.1.0" }
-ip-lattice-ipv6 = { git = "https://github.com/F000NKKK/ip-lattice", rev = "299e7d397a52697ef1822ffb474552a58e670860", version = "0.1.0" }
+ip-lattice-ipv4 = { git = "https://github.com/F000NKKK/ip-lattice", rev = "b866d9740d4d407cedba48afc96f81ba37f8f94b", version = "0.1.0" }
+ip-lattice-ipv6 = { git = "https://github.com/F000NKKK/ip-lattice", rev = "b866d9740d4d407cedba48afc96f81ba37f8f94b", version = "0.1.0" }
 transport-lattice-tcp = { git = "https://github.com/F000NKKK/transport-lattice", rev = "9f815ce5440b2e5ea8bca7b3f0b71bd38eb79793", version = "0.1.0" }
 transport-lattice-udp = { git = "https://github.com/F000NKKK/transport-lattice", rev = "9f815ce5440b2e5ea8bca7b3f0b71bd38eb79793", version = "0.1.0" }
-ip-lattice-model = { git = "https://github.com/F000NKKK/ip-lattice", rev = "299e7d397a52697ef1822ffb474552a58e670860", version = "0.1.0" }
+ip-lattice-model = { git = "https://github.com/F000NKKK/ip-lattice", rev = "b866d9740d4d407cedba48afc96f81ba37f8f94b", version = "0.1.0" }
 link-lattice-backend-linux = { version = "=0.1.0" }
 link-lattice-model = { version = "=0.1.0" }
 link-lattice-ethernet = { version = "=0.1.0" }

@@ -1,4 +1,4 @@
-use tunnel_lattice_core::Result;
+use tunnel_lattice_core::{Error, PlatformErrorCode, Result};
 
 /// Synchronous packet transfer on an open TUN/TAP device.
 ///
@@ -78,7 +78,7 @@ pub trait PacketIo {
         Ok(1)
     }
 
-    /// Writes one packet from `buf`.
+    /// Writes one whole packet from `buf`; on success returns `buf.len()`.
     fn send(&self, buf: &[u8]) -> Result<usize>;
 
     /// Writes a prefix of `packets`, in order, returning how many were sent.
@@ -101,14 +101,27 @@ pub trait PacketIo {
     /// [`Self::send`] and stops at the first failure. A backend overrides
     /// it when it can send several packets more cheaply, for example by
     /// coalescing them into fewer native writes; an override keeps the same
-    /// contract.
+    /// contract. If a provider violates the single-packet contract and
+    /// reports a different byte count, the default stops and never sends
+    /// a later packet. It reports an unknown platform error at position
+    /// zero or the whole-packet prefix otherwise. The violating packet's
+    /// actual delivery is unknown; the default cannot undo a native write.
     fn send_batch(&self, packets: &[&[u8]]) -> Result<usize> {
         for (sent, packet) in packets.iter().enumerate() {
-            if let Err(error) = self.send(packet) {
+            if let Err(error) = whole_send(self.send(packet), packet.len()) {
                 return if sent == 0 { Err(error) } else { Ok(sent) };
             }
         }
         Ok(packets.len())
+    }
+}
+
+/// Only a full count from the provider can acknowledge a whole packet.
+pub(crate) fn whole_send(sent: Result<usize>, expected: usize) -> Result<()> {
+    match sent {
+        Ok(actual) if actual == expected => Ok(()),
+        Ok(_) => Err(Error::Platform(PlatformErrorCode::Unknown)),
+        Err(error) => Err(error),
     }
 }
 
@@ -117,7 +130,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
 
-    use tunnel_lattice_core::{Error, Result};
+    use tunnel_lattice_core::{Error, PlatformErrorCode, Result};
 
     use super::PacketIo;
 
@@ -216,6 +229,48 @@ mod tests {
                 mock.send_batch(&PACKETS[k..]),
                 Err(Error::Disconnected)
             ));
+        }
+    }
+
+    #[test]
+    fn inconsistent_byte_counts_do_not_acknowledge_or_send_later_packets() {
+        struct Short {
+            calls: Cell<usize>,
+            at: usize,
+            reported: usize,
+        }
+        impl PacketIo for Short {
+            fn recv(&self, _: &mut [u8]) -> Result<usize> {
+                unreachable!()
+            }
+            fn send(&self, buf: &[u8]) -> Result<usize> {
+                let call = self.calls.get();
+                self.calls.set(call + 1);
+                Ok(if call == self.at {
+                    self.reported
+                } else {
+                    buf.len()
+                })
+            }
+        }
+        for at in [0, 1] {
+            for reported in [0, 99] {
+                let mock = Short {
+                    calls: Cell::new(0),
+                    at,
+                    reported,
+                };
+                let result = mock.send_batch(&PACKETS);
+                if at == 0 {
+                    assert!(matches!(
+                        result,
+                        Err(Error::Platform(PlatformErrorCode::Unknown))
+                    ));
+                } else {
+                    assert_eq!(result.unwrap(), at);
+                }
+                assert_eq!(mock.calls.get(), at + 1);
+            }
         }
     }
 

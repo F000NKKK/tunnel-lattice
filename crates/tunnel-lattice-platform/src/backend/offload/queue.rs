@@ -121,6 +121,8 @@ pub struct Staging {
     frame_len: usize,
     /// The segments of that frame still to serve; idle when none are.
     cursor: SplitCursor,
+    /// A zero-length native read is a packet but has no split cursor.
+    pending_zero: bool,
     /// How many frames read so far carried more than one segment, so a
     /// test can tell a real split from packets the kernel delivered one by
     /// one.
@@ -135,6 +137,7 @@ impl OffloadRx {
             buf: vec![0u8; STAGING_LEN].into_boxed_slice(),
             frame_len: 0,
             cursor: SplitCursor::IDLE,
+            pending_zero: false,
             split_frames: 0,
         }))
     }
@@ -156,6 +159,7 @@ impl OffloadRx {
         self.0.lock().unwrap_or_else(|poisoned| {
             let mut staging = poisoned.into_inner();
             staging.cursor = SplitCursor::IDLE;
+            staging.pending_zero = false;
             self.0.clear_poison();
             staging
         })
@@ -249,7 +253,9 @@ impl Staging {
 
     /// Position 0 of a batch from one native read's `result` (see
     /// [`Self::finish_read`]), then the drain: `Some(result)` for the call,
-    /// or `None` to read again.
+    /// or `None` to read again. If no output can be recorded, a completed
+    /// read keeps any valid frame or zero-length packet staged and reports
+    /// an empty batch.
     pub fn read_batch<E>(
         &mut self,
         result: StdResult<usize, E>,
@@ -258,6 +264,25 @@ impl Staging {
         read_nowait: impl FnMut(&mut [u8]) -> StdResult<usize, E>,
         rules: &impl OffloadRules<E>,
     ) -> Option<Result<usize>> {
+        if batch_capacity(bufs, lens) == 0 {
+            return match result {
+                Ok(0) => {
+                    self.load(0);
+                    self.pending_zero = true;
+                    Some(Ok(0))
+                }
+                Ok(len) => {
+                    // The native read already happened. Validate and retain
+                    // the frame without writing or advancing its cursor.
+                    self.load(len);
+                    Some(Ok(0))
+                }
+                Err(error) => match rules.read_error(error) {
+                    Step::Retry => None,
+                    Step::Done(result) => Some(result.map(|_| 0)),
+                },
+            };
+        }
         let first = self.finish_read(result, bufs.first_mut()?, rules)?;
         Some(self.complete_batch(first, bufs, lens, read_nowait, rules))
     }
@@ -304,7 +329,7 @@ impl Staging {
             let (Some(out), Some(len)) = (bufs.get_mut(n), lens.get_mut(n)) else {
                 break;
             };
-            if !self.cursor.is_finished() {
+            if self.pending_zero || !self.cursor.is_finished() {
                 if self.cursor.next_len().is_some_and(|next| next > out.len()) {
                     break;
                 }
@@ -341,6 +366,7 @@ impl Staging {
     /// validates it and points the cursor at its first segment, or, when
     /// the split does not accept it, drops it (the cursor stays idle).
     fn load(&mut self, len: usize) {
+        self.pending_zero = false;
         self.frame_len = len.min(self.buf.len());
         let frame = self.buf.get(..self.frame_len).unwrap_or_default();
         self.cursor = SplitCursor::new(frame).unwrap_or(SplitCursor::IDLE);
@@ -354,6 +380,9 @@ impl Staging {
     /// dropped, and the next call serves the one after it). `None` when no
     /// segment is pending.
     pub fn next_pending(&mut self, out: &mut [u8]) -> Option<Result<usize>> {
+        if std::mem::take(&mut self.pending_zero) {
+            return Some(Ok(0));
+        }
         if self.cursor.is_finished() {
             return None;
         }
@@ -393,6 +422,7 @@ impl Staging {
     ) -> Option<Result<usize>> {
         match result {
             Ok(0) => {
+                self.pending_zero = false;
                 self.cursor = SplitCursor::IDLE;
                 Some(Ok(0))
             }
@@ -1146,6 +1176,103 @@ mod tests {
         );
         assert_segment(&bufs.0[0][..lens[0]], 1, 64);
         assert_segment(&bufs.0[1][..lens[1]], 2, 32);
+    }
+
+    #[test]
+    fn completed_read_with_no_batch_capacity_keeps_the_whole_frame() {
+        for missing_lengths in [false, true] {
+            let rx = OffloadRx::new();
+            let frame = udp4_frame(64, 3, 32);
+            let mut out = [0xA5; 128];
+            let mut lengths = [usize::MAX];
+            {
+                let mut staging = rx.lock();
+                staging.read_buf()[..frame.len()].copy_from_slice(&frame);
+                let mut bufs: [&mut [u8]; 1] = [&mut out];
+                let (bufs, lens) = if missing_lengths {
+                    (&mut bufs[..], &mut lengths[..0])
+                } else {
+                    (&mut bufs[..0], &mut lengths[..])
+                };
+
+                assert!(matches!(
+                    staging.read_batch(
+                        Ok(frame.len()),
+                        bufs,
+                        lens,
+                        |_| panic!("unexpected read"),
+                        &Rules
+                    ),
+                    Some(Ok(0))
+                ));
+            }
+            assert_eq!(out, [0xA5; 128]);
+            assert_eq!(lengths, [usize::MAX]);
+
+            let mut reads = Reads::new([]);
+            let mut nowait = Reads::new([]);
+            let mut bufs = Bufs::new(3, 128);
+            let mut lens = [0; 3];
+            assert_eq!(
+                batch(&rx, &mut reads, &mut nowait, &mut bufs, &mut lens).unwrap(),
+                3
+            );
+            for (index, payload_bytes) in [64, 64, 32].into_iter().enumerate() {
+                assert_segment(&bufs.0[index][..lens[index]], index, payload_bytes);
+            }
+        }
+    }
+
+    #[test]
+    fn completed_zero_length_read_keeps_one_packet_until_a_slot_is_available() {
+        for through_drain in [false, true] {
+            let rx = OffloadRx::new();
+            let mut staging = rx.lock();
+            let mut untouched = [usize::MAX];
+            assert!(matches!(
+                staging.read_batch(
+                    Ok(0),
+                    &mut [],
+                    &mut untouched,
+                    |_| panic!("unexpected read"),
+                    &Rules
+                ),
+                Some(Ok(0))
+            ));
+            assert_eq!(untouched, [usize::MAX]);
+            let mut byte = [0xA5];
+            let mut bufs: [&mut [u8]; 1] = [&mut byte];
+            assert!(
+                staging
+                    .pending_batch(&mut bufs, &mut [], |_| panic!("unexpected read"), &Rules)
+                    .is_none()
+            );
+            if through_drain {
+                assert_eq!(
+                    staging.drain(
+                        &mut bufs,
+                        &mut untouched,
+                        0,
+                        |_| panic!("unexpected read"),
+                        &Rules
+                    ),
+                    1
+                );
+            } else {
+                assert!(matches!(
+                    staging.pending_batch(
+                        &mut bufs,
+                        &mut untouched,
+                        |_| panic!("unexpected read"),
+                        &Rules
+                    ),
+                    Some(Ok(1))
+                ));
+            }
+            assert_eq!(untouched, [0]);
+            assert_eq!(byte, [0xA5]);
+            assert!(staging.next_pending(&mut byte).is_none());
+        }
     }
 
     /// Every segment of one super-frame in one call, with no further read
