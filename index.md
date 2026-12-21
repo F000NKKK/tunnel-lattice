@@ -4,7 +4,8 @@
 | --- | --- |
 | `tunnel-lattice-core` | Portable errors and result contracts |
 | `tunnel-lattice-model` | Device identity, configuration and observed state |
-| `tunnel-lattice-platform` | Device traits, capabilities and Linux offload codecs |
+| `tunnel-lattice-platform` | Protocol-agnostic device traits, capabilities and backend rules |
+| `tunnel-lattice-offload` | Protocol-aware virtio-net GSO/GRO codec and queue engine |
 | `tunnel-lattice-async` | Packet pool, native asynchronous streams and the opt-in blocking bridge |
 | `tunnel-lattice-backend-linux` | Linux TUN/TAP, queue and netlink control |
 | `tunnel-lattice-backend-darwin` | utun and feth/BPF |

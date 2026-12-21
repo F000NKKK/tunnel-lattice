@@ -67,6 +67,8 @@
 //! The engine never names an operating system, a device kind or an error
 //! type; those arrive through [`OffloadRules`].
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 mod codec;
 mod queue;
 
