@@ -70,7 +70,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for required_package in tunnel-lattice-async tunnel-lattice-platform; do
+          for required_package in tunnel-lattice-async tunnel-lattice-platform tunnel-lattice-offload; do
             if [[ ! -f "crates/$required_package/Cargo.toml" ]]; then
               echo "Missing required package $required_package" >&2
               exit 1
@@ -103,17 +103,21 @@ jobs:
                   exit 1
                 fi
                 ;;
+              tunnel-lattice-offload)
+                for required in src/codec.rs src/codec/coalesce.rs src/queue.rs; do
+                  if ! grep -Fxq "$required" <<< "$contents"; then
+                    echo "Missing $required from $package" >&2
+                    exit 1
+                  fi
+                done
+                ;;
             esac
           done
 
-      # The one place `--all-features` is valid: these two crates have no
-      # mutually exclusive features (`backend`, and the platform crate's
-      # `offload` and `async`, are additive), and every per-OS rule in their
-      # `backend` modules, and the offload codec and engine, take the OS or
-      # the native reads and writes as parameters, so each host tests all of
-      # them. Runs once per OS.
-      - name: cargo test -p tunnel-lattice-model -p tunnel-lattice-platform --all-features
-        run: cargo test -p tunnel-lattice-model -p tunnel-lattice-platform --all-features
+      # The model, platform, and separate offload crate have additive features;
+      # run every pure protocol and backend-policy test on each OS.
+      - name: cargo test -p tunnel-lattice-model -p tunnel-lattice-platform -p tunnel-lattice-offload --all-features
+        run: cargo test -p tunnel-lattice-model -p tunnel-lattice-platform -p tunnel-lattice-offload --all-features
 
       # Benches run on mocks and are not timed in CI (shared runners are too
       # noisy); this only proves they still build in release mode, once per
@@ -214,7 +218,7 @@ jobs:
   miri:
     # Preserve the existing check name for branch protection; the full
     # offload result is now reported by the separate miri-offload jobs.
-    name: miri (tunnel-lattice-async pool, platform offload, non-blocking)
+    name: miri (tunnel-lattice-async pool, platform packet parts, non-blocking)
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 30
@@ -273,10 +277,10 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
-          prefix=backend::offload::codec::tests::coalescing::
+          prefix=codec::tests::coalescing::
           plan_test="${prefix}fuzz_plan_run_never_panics_and_round_trips"
           split_test="${prefix}fuzz_split_never_panics"
-          cmd=(cargo +nightly miri test -p tunnel-lattice-platform --features offload)
+          cmd=(cargo +nightly miri test -p tunnel-lattice-offload --features async)
 
           # libtest succeeds when a filter matches zero tests. Verify both
           # exact names before partitioning so a rename cannot hide coverage.
