@@ -216,6 +216,15 @@ fn coalescing_refusals() {
     let run_len = |packets: &[Vec<u8>]| plan_run(&refs(packets), true).map(|r| r.count());
     let base = flow(TCP4, &[600; 3], ACK);
     assert_eq!(run_len(&base), Some(3));
+    // The prefilter rejects different layouts without full checksum work,
+    // yet leaves a valid shorter final segment eligible for coalescing.
+    let first = coalescible(&base[0]).expect("valid TCP packet");
+    assert!(candidate_shape_matches(&base[1], &first, first.payload_len));
+    assert!(!candidate_shape_matches(&base[1][..first.hdr_len], &first, first.payload_len));
+    assert!(!candidate_shape_matches(&flow(TCP6, &[600; 2], ACK)[0], &first, first.payload_len));
+    assert!(!candidate_shape_matches(&flow(TCP4, &[601; 2], ACK)[0], &first, first.payload_len));
+    let shorter = flow(TCP4, &[600, 300], ACK);
+    assert!(candidate_shape_matches(&shorter[1], &first, first.payload_len));
     assert_eq!(plan_run(&[], true), None);
     assert_eq!(run_len(&base[..1]), None);
 

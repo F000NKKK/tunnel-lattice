@@ -84,6 +84,28 @@ fn coalescible(pkt: &[u8]) -> Option<Flow> {
     })
 }
 
+/// Cheap shape checks before parsing and checksumming a subsequent packet.
+/// A match does not establish validity: `coalescible` must still check
+/// fragmentation, length fields and both checksums before joining the run.
+fn candidate_shape_matches(pkt: &[u8], flow: &Flow, gso_size: usize) -> bool {
+    if pkt.len() > MAX_PACKET_LEN || ip_version(pkt) != Some(flow.ip) {
+        return false;
+    }
+    let Some(max_len) = flow.hdr_len.checked_add(gso_size) else {
+        return false;
+    };
+    if pkt.len() <= flow.hdr_len || pkt.len() > max_len {
+        return false;
+    }
+    let Some(proto) = pkt.get(match flow.ip {
+        Ip::V4 => 9,
+        Ip::V6 => 6,
+    }) else {
+        return false;
+    };
+    *proto == flow.l4.proto()
+}
+
 /// Whether `a` and `b` are equal over `r` (and both long enough).
 fn same(a: &[u8], b: &[u8], r: Range<usize>) -> bool {
     match (a.get(r.clone()), b.get(r)) {
@@ -216,6 +238,9 @@ pub fn plan_run(packets: &[&[u8]], udp_gso: bool) -> Option<Run> {
             || prev_flow.payload_len < gso_size
             || prev_flow.tcp_flags & TCP_PSH != 0
         {
+            break;
+        }
+        if !candidate_shape_matches(pkt, &flow, gso_size) {
             break;
         }
         let Some(next) = coalescible(pkt) else { break };
