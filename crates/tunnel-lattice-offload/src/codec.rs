@@ -268,7 +268,12 @@ fn pseudo_sum(pkt: &[u8], ip: Ip, proto: u8, l4_len: usize) -> Option<u64> {
             let destination = Ipv4Address::from(std::net::Ipv4Addr::from(
                 <[u8; 4]>::try_from(pkt.get(16..20)?).ok()?,
             ));
-            Some(ipv4_seed(source, destination, proto, u16::try_from(l4_len).ok()?))
+            Some(ipv4_seed(
+                source,
+                destination,
+                proto,
+                u16::try_from(l4_len).ok()?,
+            ))
         }
         Ip::V6 => {
             let source = Ipv6Address::from(std::net::Ipv6Addr::from(
@@ -277,7 +282,12 @@ fn pseudo_sum(pkt: &[u8], ip: Ip, proto: u8, l4_len: usize) -> Option<u64> {
             let destination = Ipv6Address::from(std::net::Ipv6Addr::from(
                 <[u8; 16]>::try_from(pkt.get(24..40)?).ok()?,
             ));
-            Some(ipv6_seed(source, destination, proto, u32::try_from(l4_len).ok()?))
+            Some(ipv6_seed(
+                source,
+                destination,
+                proto,
+                u32::try_from(l4_len).ok()?,
+            ))
         }
     }
 }
