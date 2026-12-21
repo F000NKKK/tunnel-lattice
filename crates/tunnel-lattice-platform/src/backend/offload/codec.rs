@@ -647,14 +647,36 @@ fn write_segment(plan: Plan, pkt: &[u8], dst: &mut [u8], k: usize, last: bool) -
         }
         L4::Udp => put_be16(dst, l4_off.checked_add(4)?, u16::try_from(l4_len).ok()?)?,
     }
-    let field = l4_off.checked_add(l4.csum_offset())?;
-    put_be16(dst, field, 0)?;
-    let pseudo = pseudo_sum(dst, ip, l4.proto(), l4_len)?;
-    let mut sum = checksum(dst.get(l4_off..)?, pseudo);
-    if l4 == L4::Udp && sum == 0 {
-        sum = 0xffff;
-    }
-    put_be16(dst, field, sum)
+    use ip_lattice_model::{Ipv4Address, Ipv6Address};
+    let updated = match ip {
+        Ip::V4 => {
+            let source = Ipv4Address::from(std::net::Ipv4Addr::from(
+                <[u8; 4]>::try_from(dst.get(12..16)?).ok()?,
+            ));
+            let destination = Ipv4Address::from(std::net::Ipv4Addr::from(
+                <[u8; 4]>::try_from(dst.get(16..20)?).ok()?,
+            ));
+            let bytes = dst.get_mut(l4_off..)?;
+            match l4 {
+                L4::Tcp => transport_lattice_tcp::update_checksum_ipv4(bytes, source, destination),
+                L4::Udp => transport_lattice_udp::update_checksum_ipv4(bytes, source, destination),
+            }
+        }
+        Ip::V6 => {
+            let source = Ipv6Address::from(std::net::Ipv6Addr::from(
+                <[u8; 16]>::try_from(dst.get(8..24)?).ok()?,
+            ));
+            let destination = Ipv6Address::from(std::net::Ipv6Addr::from(
+                <[u8; 16]>::try_from(dst.get(24..40)?).ok()?,
+            ));
+            let bytes = dst.get_mut(l4_off..)?;
+            match l4 {
+                L4::Tcp => transport_lattice_tcp::update_checksum_ipv6(bytes, source, destination),
+                L4::Udp => transport_lattice_udp::update_checksum_ipv6(bytes, source, destination),
+            }
+        }
+    };
+    updated.then_some(())
 }
 
 mod coalesce;
