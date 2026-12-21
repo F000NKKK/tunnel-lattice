@@ -23,6 +23,7 @@
 //! - [`errno`] holds the raw error codes the backends compare against, as
 //!   plain integers (so this crate needs no `libc`), and the Linux table that
 //!   maps an `errno` and the operation that produced it to an outcome.
+//!
 //! Protocol-aware segmentation is implemented separately by
 //! `tunnel-lattice-offload`; Platform does not depend on IP or Transport.
 //!
