@@ -20,12 +20,12 @@
 The boundary between [Tunnel Lattice](https://github.com/F000NKKK/tunnel-lattice)'s
 domain model and its platform backends: generic provider traits and the
 runtime `Capability` flags. It depends on `tunnel-lattice-core`, never on `tunnel-lattice-model`.
-The optional `offload` feature reuses the canonical IP Lattice Internet
-checksum and borrowed IPv4/IPv6, TCP/UDP views for transmit coalescing.
-The virtio-net policy remains in this crate.
+Platform has no protocol-model dependencies. The separate
+`tunnel-lattice-offload` crate owns virtio-net GSO/GRO and canonical IP and
+Transport checksum integration.
 
-The `recv_batch` trait methods and `backend` and `offload` support features
-are available starting with version 0.7.
+The `recv_batch` traits and the `backend` support feature are available
+starting with version 0.7.
 
 ### 🎯 Why This Crate Exists
 
@@ -145,21 +145,10 @@ packet-path rules every backend shares, as safe Rust with no I/O, no
 tunnel-lattice-platform = { version = "0.7", features = ["backend"] }
 ```
 
-The non-default `offload` feature (it implies `backend`) adds
-`backend::offload`, the Linux TUN segmentation-offload support: the
-virtio-net header codec (splitting a received super-packet into packets,
-coalescing a run of same-flow packets into one, completing checksums), the
-framing decision, the receive staging (`OffloadRx`) and the batch-send
-engine (`send_batch_blocking`, plus `send_batch_async` and
-`AsyncGatherWrite` with the `async` feature). It is safe Rust that compiles
-and is tested on every host; the backend supplies the native reads and
-writes and classifies their errors through the `OffloadRules` trait, and
-keeps its own `unsafe` calls. Same support-API status as `backend`.
-
-```toml
-[dependencies]
-tunnel-lattice-platform = { version = "0.7", features = ["offload"] }
-```
+Segmentation offload is now provided by the independent
+[`tunnel-lattice-offload`](../tunnel-lattice-offload/README.md) crate, which
+uses Platform's generic `backend` rules. Platform does not import it, or
+any IP/Transport models.
 
 ## 📐 Backend Contract
 

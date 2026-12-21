@@ -12,6 +12,7 @@ FACADE = "tunnel-lattice"
 CORE = FACADE + "-core"
 MODEL = FACADE + "-model"
 PLATFORM = FACADE + "-platform"
+OFFLOAD = FACADE + "-offload"
 COORD = FACADE + "-async"
 LINUX = FACADE + "-backend-linux"
 DARWIN = FACADE + "-backend-darwin"
@@ -92,11 +93,14 @@ BASE = {edge(CORE), edge(MODEL), edge(PLATFORM)}
 POLICY = {
     CORE: {edge("async-lattice-core"), edge("mem-materia-core")},
     MODEL: {edge(CORE), edge("link-lattice-model")},
-    PLATFORM: {edge(CORE), edge("ip-lattice-model", optional=True),
-               edge("ip-lattice-ipv4", optional=True), edge("ip-lattice-ipv6", optional=True),
-               edge("transport-lattice-model", optional=True), edge("transport-lattice-tcp", optional=True), edge("transport-lattice-udp", optional=True), edge("cap-potentia-core"), edge("libc", target("linux"), kind="dev")},
+    PLATFORM: {edge(CORE), edge("cap-potentia-core"),
+               edge("libc", target("linux"), kind="dev")},
+    OFFLOAD: {edge(CORE), edge(PLATFORM), edge("ip-lattice-model"),
+              edge("ip-lattice-ipv4"), edge("ip-lattice-ipv6"),
+              edge("transport-lattice-model"), edge("transport-lattice-tcp"),
+              edge("transport-lattice-udp")},
     COORD: {edge(ASYNC), edge(MATERIA), edge(CORE), edge(PLATFORM), edge("futures"), edge("criterion", kind="dev")},
-    LINUX: BASE | {edge("link-lattice-backend-linux", target("linux")),
+    LINUX: BASE | {edge(OFFLOAD), edge("link-lattice-backend-linux", target("linux")),
                    edge(ASYNC, target("linux"), True), edge("libc", target("linux"))},
     DARWIN: BASE | {edge("link-lattice-backend-darwin", target("macos")),
                     edge(ASYNC, target("macos"), True), edge("libc", target("macos")),
@@ -108,10 +112,10 @@ POLICY = {
 }
 FEATURES = {
     MODEL: {"backend": set()},
-    PLATFORM: {"async": set(), "backend": set(), "offload": {"backend", "dep:ip-lattice-model", "dep:ip-lattice-ipv4",
-                 "dep:ip-lattice-ipv6", "dep:transport-lattice-model", "dep:transport-lattice-tcp", "dep:transport-lattice-udp"}},
+    PLATFORM: {"async": set(), "backend": set()},
+    OFFLOAD: {"async": set()},
     COORD: {os: {f"{ASYNC}/{os}"} for os in BACKENDS},
-    **{backend: {"async": {f"{PLATFORM}/async", f"dep:{ASYNC}"}}
+    **{backend: {"async": {f"{PLATFORM}/async", f"dep:{ASYNC}"} | ({f"{OFFLOAD}/async"} if backend == LINUX else set())}
        for backend in BACKENDS.values()},
     FACADE: {
         "async": {f"dep:{COORD}", f"{PLATFORM}/async"},
@@ -125,7 +129,8 @@ DEP_FEATURES = {
     (COORD, edge(MATERIA)): {"native"},
     (COORD, edge("criterion", kind="dev")): {"cargo_bench_support"},
     **{(backend, edge(MODEL)): {"backend"} for backend in (LINUX, DARWIN, WINDOWS)},
-    (LINUX, edge(PLATFORM)): {"backend", "offload"},
+    (LINUX, edge(PLATFORM)): {"backend"},
+    (OFFLOAD, edge(PLATFORM)): {"backend"},
     (DARWIN, edge(PLATFORM)): {"backend"},
     (DARWIN, edge(ASYNC, target("linux"), kind="dev")): {"linux"},
     (LINUX, edge(ASYNC, target("linux"), True)): {"linux"},
@@ -261,6 +266,18 @@ class BoundaryTests(unittest.TestCase):
             "name": MODEL, "kind": None, "optional": False, "target": None,
         })
         self.assertTrue(any("forbidden" in e for e in violations(self.data)))
+
+    def test_platform_rejects_all_protocol_models(self):
+        for name in ("ip-lattice-model", "ip-lattice-ipv4", "ip-lattice-ipv6",
+                     "transport-lattice-model", "transport-lattice-tcp",
+                     "transport-lattice-udp", OFFLOAD):
+            with self.subTest(dependency=name):
+                dep = {"name": name, "kind": None, "optional": True,
+                       "target": None, "features": [],
+                       "uses_default_features": True}
+                self.package(PLATFORM)["dependencies"].append(dep)
+                self.assertTrue(any("forbidden dependency" in e for e in violations(self.data)))
+                self.package(PLATFORM)["dependencies"].pop()
 
     def test_model_identity(self):
         self.dependency(FACADE, MODEL)["path"] = None

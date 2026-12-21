@@ -17,7 +17,7 @@ use tunnel_lattice_core::{Error, PlatformErrorCode, Result};
 use super::codec::{
     MAX_SEGMENTS, Run, STAGING_LEN, Segment, SplitCursor, VNET_HDR_LEN, VNET_HDR_NONE, plan_run,
 };
-use crate::backend::{DrainStep, Step, batch_capacity};
+use tunnel_lattice_platform::backend::{DrainStep, Step, batch_capacity};
 
 /// The framing [`decide_framing`] chose for one queue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

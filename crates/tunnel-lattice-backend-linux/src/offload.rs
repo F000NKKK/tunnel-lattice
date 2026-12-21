@@ -5,7 +5,7 @@
 //! nonblocking. Keeping this adapter independent of a runtime lets both
 //! synchronous and asynchronous paths use the same framing and rules.
 
-use tunnel_lattice_platform::backend::offload::OffloadRules;
+use tunnel_lattice_offload::OffloadRules;
 use tunnel_lattice_platform::backend::{DrainStep, Step};
 
 use crate::errno::{self, Class, Op};
@@ -52,7 +52,7 @@ impl OffloadRules<i32> for LinuxOffloadRules {
 mod tests {
     use super::*;
     use tunnel_lattice_core::Error;
-    use tunnel_lattice_platform::backend::offload::{OffloadRx, VNET_HDR_NONE};
+    use tunnel_lattice_offload::{OffloadRx, VNET_HDR_NONE};
 
     #[test]
     fn native_rules_distinguish_retry_drain_and_refused_run() {

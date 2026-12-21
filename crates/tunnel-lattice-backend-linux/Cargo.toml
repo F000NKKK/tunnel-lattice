@@ -15,12 +15,13 @@ readme = "README.md"
 
 [features]
 # Native packet readiness uses the application-owned Async Lattice reactor.
-async = ["tunnel-lattice-platform/async", "dep:async-lattice"]
+async = ["tunnel-lattice-platform/async", "tunnel-lattice-offload/async", "dep:async-lattice"]
 
 [dependencies]
 tunnel-lattice-core = { workspace = true }
 tunnel-lattice-model = { workspace = true, features = ["backend"] }
-tunnel-lattice-platform = { workspace = true, features = ["backend", "offload"] }
+tunnel-lattice-platform = { workspace = true, features = ["backend"] }
+tunnel-lattice-offload = { workspace = true }
 
 # Everything native is Linux-only: `src/lib.rs` is `#![cfg(target_os =
 # "linux")]`, so on Windows and macOS this crate compiles empty and pulls in

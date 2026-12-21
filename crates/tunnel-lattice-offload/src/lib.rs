@@ -1,3 +1,8 @@
+//! Segmentation offload for Linux TUN queues, independent of Platform's protocol-free contracts.
+//!
+//! This crate owns protocol-aware virtio-net GSO/GRO processing. It depends
+//! on Platform's generic backend rules, never the reverse.
+//!
 //! Segmentation offload for a Linux TUN queue: the virtio-net codec and the
 //! queue-level engine that uses it.
 //!

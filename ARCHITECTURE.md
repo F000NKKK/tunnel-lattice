@@ -5,6 +5,10 @@ See [architecture in Russian](ARCHITECTURE.ru.md) and [the crate map](index.md).
 ## Boundaries
 
 Core errors, device models and provider contracts do not own an OS handle.
+Platform depends only on Core and Cap Potentia Core; IP and Transport models
+are forbidden from Platform. The separate `tunnel-lattice-offload` crate
+owns protocol-aware virtio-net GSO/GRO and composes Platform backend rules
+with canonical IP and Transport checksum/parsing primitives.
 OS providers implement those contracts; the facade chooses a native provider
 only when the corresponding feature is enabled. Its default feature set is
 empty. Custom providers enter through `Tunnel::new`, not through a foreign
