@@ -21,10 +21,11 @@ FOUNDATION = CORE
 ASYNC = "async-lattice"
 MATERIA = "mem-materia"
 REGISTRY_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
-FOUNDATIONS = {ASYNC: "0.5.0", MATERIA: "0.5.0", "cap-potentia": "0.1.0", "link-lattice": "0.1.0"}
+FOUNDATIONS = {ASYNC: "0.5.0", MATERIA: "0.5.0", "cap-potentia": "0.1.0", "link-lattice": "0.1.0", "ip-lattice": "0.1.0"}
 REQUIRED_FOUNDATIONS = {ASYNC, "async-lattice-core", MATERIA,
-                        "mem-materia-core", "cap-potentia-core", "link-lattice-model"}
-GIT_FAMILIES = ("ip-lattice", "transport-lattice")
+                        "mem-materia-core", "cap-potentia-core", "link-lattice-model",
+                        "ip-lattice-model", "ip-lattice-ipv4", "ip-lattice-ipv6"}
+GIT_FAMILIES = ("transport-lattice",)
 BACKENDS = {"linux": LINUX, "macos": DARWIN, "windows": WINDOWS}
 
 
@@ -71,8 +72,7 @@ def resolved_fixture():
          "id": name + "@" + foundation_version(name)}
         for name in sorted(REQUIRED_FOUNDATIONS)
     ]
-    for family, suffix in (("ip-lattice", "-model"),
-                           ("transport-lattice", "-tcp")):
+    for family, suffix in (("transport-lattice", "-tcp"),):
         packages.append({"name": family + suffix, "version": "0.1.0",
                          "source": f"git+https://github.com/F000NKKK/{family}?rev=abc#abc",
                          "id": family + suffix + "@0.1.0"})
