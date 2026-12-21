@@ -257,12 +257,29 @@ fn ip_version(pkt: &[u8]) -> Option<Ip> {
 /// The unfolded pseudo-header sum for an L4 segment of `l4_len` bytes,
 /// using the addresses in the fixed IP header of `pkt`.
 fn pseudo_sum(pkt: &[u8], ip: Ip, proto: u8, l4_len: usize) -> Option<u64> {
-    let addrs = match ip {
-        Ip::V4 => pkt.get(12..20)?,
-        Ip::V6 => pkt.get(8..40)?,
-    };
-    let len = u64::try_from(l4_len).ok()?;
-    Some(sum_words(addrs, u64::from(proto).checked_add(len)?))
+    use ip_lattice_model::{Ipv4Address, Ipv6Address};
+    use transport_lattice_model::checksum::{ipv4_seed, ipv6_seed};
+
+    match ip {
+        Ip::V4 => {
+            let source = Ipv4Address::from(std::net::Ipv4Addr::from(
+                <[u8; 4]>::try_from(pkt.get(12..16)?).ok()?,
+            ));
+            let destination = Ipv4Address::from(std::net::Ipv4Addr::from(
+                <[u8; 4]>::try_from(pkt.get(16..20)?).ok()?,
+            ));
+            Some(ipv4_seed(source, destination, proto, u16::try_from(l4_len).ok()?))
+        }
+        Ip::V6 => {
+            let source = Ipv6Address::from(std::net::Ipv6Addr::from(
+                <[u8; 16]>::try_from(pkt.get(8..24)?).ok()?,
+            ));
+            let destination = Ipv6Address::from(std::net::Ipv6Addr::from(
+                <[u8; 16]>::try_from(pkt.get(24..40)?).ok()?,
+            ));
+            Some(ipv6_seed(source, destination, proto, u32::try_from(l4_len).ok()?))
+        }
+    }
 }
 
 /// Whether a packet of `len` bytes fits its IP length field and, for UDP,

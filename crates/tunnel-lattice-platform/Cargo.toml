@@ -31,11 +31,12 @@ backend = []
 # header, receive split, send coalescing) and the queue-level engine around
 # it. Safe, portable code that compiles on every host; the backend supplies
 # the reads, writes and error tables. Same support-API status as `backend`.
-offload = ["backend", "dep:ip-lattice-model", "dep:ip-lattice-ipv4", "dep:ip-lattice-ipv6", "dep:transport-lattice-tcp", "dep:transport-lattice-udp"]
+offload = ["backend", "dep:ip-lattice-model", "dep:ip-lattice-ipv4", "dep:ip-lattice-ipv6", "dep:transport-lattice-model", "dep:transport-lattice-tcp", "dep:transport-lattice-udp"]
 
 [dependencies]
 ip-lattice-ipv4 = { workspace = true, optional = true }
 ip-lattice-ipv6 = { workspace = true, optional = true }
+transport-lattice-model = { workspace = true, optional = true }
 transport-lattice-tcp = { workspace = true, optional = true }
 transport-lattice-udp = { workspace = true, optional = true }
 ip-lattice-model = { workspace = true, optional = true }
